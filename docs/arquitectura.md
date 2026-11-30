@@ -91,7 +91,7 @@ Los BPMN [AS-IS](bpmn_as_is.bpmn) y [TO-BE](bpmn_to_be.bpmn) documentan el proce
 
 `comparar_pago` compara importes sin convertir monedas: siempre no_conciliado. Los borradores usan SHA-256 de cliente|productos|cantidad|canal, SKUs ordenados, arrays JSON compactos y sin timestamps. Alias demo_ y tenant explícitos; A7/A8 comparten registro en memoria. No hay confirmación, reserva, cobro o despacho.
 
-`get_llm()` es la única fábrica. Configuración del proceso prevalece sobre `.env`; USE_MOCK_LLM=1 por defecto, proveedor gemini. El modo real requiere modelo y clave locales; la fachada comercial lo retiene pendiente de calibración. MockLLM consume fixtures tipados sin inferencia ni fallback inventado. El conector Gemini usa JSON Schema, store=False y no streaming; su compatibilidad se prueba con transporte simulado, no con una cuenta externa.
+`get_llm()` es la única fábrica. La configuración del proceso prevalece sobre `.env`; USE_MOCK_LLM=1 por defecto. Admite Gemini y Groq como proveedores reales, cada uno con su clave local y modelo configurado. MockLLM consume fixtures tipados sin inferencia ni fallback inventado. El conector Gemini usa JSON Schema, store=False y no streaming. El conector Groq usa Chat Completions, JSON Object Mode, Pydantic y no streaming ni herramientas. El perfil local solo habilita Groq mediante `--ia-groq`; el modelo inicial es `openai/gpt-oss-20b`. La fachada comercial mantiene sus límites y revisión humana; p y c no son probabilidades calibradas.
 
 ## Arquitectura de prompts
 
@@ -103,9 +103,10 @@ y A6 ejemplifica el tratamiento de importes iguales y discrepantes.
 
 Los agentes comerciales emiten un único `PlanModelo` con `accion`, `p` y `c`. Los agentes A2–A8
 validan la acción de su dominio antes de ejecutar herramientas deterministas. LangGraph conserva
-el control de la revisión humana. El conector Gemini coloca el prompt en `system_instruction` y
-los datos en un objeto JSON aparte. Sigue usando el contrato Pydantic y se verifica con transporte
-simulado. La guarda previa al modelo continúa activa.
+el control de la revisión humana. Gemini coloca el prompt en `system_instruction`; Groq lo envía
+como mensaje `system`. Ambos mantienen los datos de consulta separados en un objeto JSON de
+usuario, validan la respuesta con Pydantic y no reciben herramientas de negocio. Los transportes
+se prueban de forma simulada. La guarda previa al modelo continúa activa.
 
 En la [demo académica de semana 11](agentes/deep-agents-semana11.md), los tres roles reciben los
 doce bloques como instrucciones de sistema. El adaptador admite solo las herramientas programadas
@@ -164,10 +165,10 @@ el tope nativo de recursión. El contador común mide nodos comerciales y pasos 
 modelo o herramienta, incluidos los de los especialistas.
 
 El presupuesto se comparte por ejecución y reserva entrada y salida antes de cada inferencia.
-MockLLM calcula unidades simuladas a partir de bytes UTF-8 de mensajes y fixtures. Gemini carga
-el uso informado, incluidos tokens adicionales si están disponibles, y conserva una estimación
-conservadora cuando faltan métricas. El conector aplica el máximo de salida, limita el timeout
-al tiempo restante y desactiva reintentos. El proveedor conserva el control del cómputo en curso.
+MockLLM calcula unidades simuladas a partir de bytes UTF-8 de mensajes y fixtures. Gemini y
+Groq cargan el uso informado por sus transportes y conservan una estimación conservadora cuando
+faltan métricas. Los conectores aplican el máximo de salida, limitan el timeout al tiempo restante
+y no reintentan solicitudes. El proveedor conserva el control del cómputo en curso.
 El plazo local se comprueba en cada frontera operativa y durante la búsqueda de armado. Acota
 la espera por el bloqueo de Chroma. El tiempo observado puede superar el plazo si una llamada
 síncrona o nativa ya iniciada tarda en devolver el control.
@@ -435,8 +436,10 @@ evidencia de recursos para esta carga local.
 | 4 · Arquitectura | Se documentan flujo, despliegue nativo y correspondencia teórica de AWS. | Mantener explícitas las fronteras y la revisión humana pendiente. ENTREGA. |
 | 5 · Verificación | Ejercitar HTTP real, navegador, persistencia, concurrencia, guardas y métricas comparables. | Pruebas locales, ejecución de Windows en CI y mediciones reproducibles separadas por método. LOCAL-CICLO, LOCAL-DATOS, LOCAL-RED, MEDICION. |
 
-El lanzador fija MockLLM y desactiva trazas y credenciales externas en el proceso. La
-instalación admite el manifiesto de ejecución o `--desarrollo` para pytest y Ruff.
+El lanzador fija MockLLM y desactiva trazas y credenciales externas por defecto. El opt-in
+`--ia-groq` habilita únicamente inferencia HTTPS con Groq y exige una clave local en `.env`;
+las demás operaciones de mantenimiento siguen sin red. La instalación admite el manifiesto de
+ejecución o `--desarrollo` para pytest y Ruff.
 La instalación inicial usa el índice de paquetes configurado o un repositorio de ruedas
 local mediante las opciones estándar de pip. La aplicación ejecutada funciona sin paquetes
 descargados en tiempo de ejecución. La versión de código admite Python 3.12 o posterior
@@ -450,7 +453,8 @@ flowchart LR
     B[Navegador] -->|HTTP 127.0.0.1:8765| S["Uvicorn · proceso único · asyncio"]
     S --> G["Guardas Host, Origin y sitio"]
     G --> F["FastAPI + frontend estático"]
-    F --> O["LangGraph + A1–A8 + MockLLM"]
+    F --> O["LangGraph + A1–A8 + MockLLM / Groq opt-in"]
+    O -->|Solo con --ia-groq| GQ["Groq API · HTTPS 443"]
     O --> C["Chroma persistente por tenant"]
     O --> E["Borradores, HITL, DLQ y métricas en RAM"]
     CLI["CLI en terminal local"] -->|Bloqueo y estado por sesión| S
@@ -460,10 +464,11 @@ flowchart LR
   end
 ```
 
-El socket queda limitado a IPv4 loopback y no se aceptan cabeceras de proxy. El lanzador
-restringe Host, Origin y navegaciones entre sitios. El bloqueo de conexiones, DNS y envíos
-a destinos externos cubre los eventos de auditoría de sockets de Python. Las bibliotecas
-nativas quedan sujetas a la red del sistema. Chroma se abre con telemetría anónima apagada.
+El socket de la aplicación queda limitado a IPv4 loopback y no se aceptan cabeceras de proxy.
+El lanzador restringe Host, Origin y navegaciones entre sitios. Por defecto bloquea DNS y
+conexiones externas. Con `--ia-groq`, permite la resolución de `api.groq.com` y conexiones
+HTTPS a IP públicas por el puerto 443; no permite redirecciones ni proxies heredados. Las
+bibliotecas nativas quedan sujetas a la red del sistema. Chroma se abre con telemetría anónima apagada.
 La escucha en loopback y la partición por tenant acotan el acceso para la demo. La identidad
 del tenant procede del cliente y este perfil carece de autenticación de producción.
 
@@ -771,7 +776,8 @@ y de los agentes comerciales.
 
 ## Evolución multiempresa posterior a la semana 13
 
-Veltri comparte FastAPI, A1–A8, herramientas y MockLLM entre comercios del sector informático.
+Veltri comparte FastAPI, A1–A8 y herramientas deterministas entre comercios del sector informático.
+MockLLM es el perfil sin red; Groq es un proveedor de inferencia opcional y explícito.
 El alcance incluye venta de computadoras, componentes y accesorios, y armado personalizado.
 Cada negocio administra sus datos y decisiones. Pagos, pedidos y revisiones siguen siendo simulaciones.
 

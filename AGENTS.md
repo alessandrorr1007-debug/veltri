@@ -17,7 +17,7 @@ Veltri es una plataforma local de demostración multiempresa para cotizar PCs en
 
 ## Operación local y alcance
 
-- Veltri funciona exclusivamente de manera local. No contrates ni aprovisiones servicios cloud, hosting, bases de datos externas ni APIs de pago. AWS en la semana 12 será únicamente una propuesta académica.
+- Veltri y sus datos comerciales permanecen locales. No aprovisiones hosting, bases de datos ni infraestructura cloud. La inferencia externa con Groq es una excepción explícita autorizada por el usuario: solo se activa con `--ia-groq`, solo permite HTTPS hacia `api.groq.com:443` y puede generar cargos según el modelo. El perfil predeterminado, las pruebas, la indexación y las demos siguen sin red con MockLLM. No envíes PII, credenciales ni datos sensibles al proveedor. AWS en la semana 12 será únicamente una propuesta académica.
 - Valida sesión, empresa activa y permisos en el servidor antes de vincular servicios comerciales. Las peticiones, fuentes RAG y escrituras deben conservar el ámbito autorizado. Usa datos sintéticos en las demos.
 - Prioriza bajo consumo de CPU, RAM y almacenamiento. Usa MockLLM en pruebas y demostraciones sin costo y mantén desactivado el envío externo de trazas.
 - Trabaja exclusivamente en `main`. No generes guías para videos, documentos de progreso y archivos redundantes.

@@ -99,6 +99,50 @@ def _proteger_red(evento: str, args: tuple) -> None:
         raise PermissionError("Egreso de red bloqueado en Veltri local")
 
 
+def _proteger_red_groq(evento: str, args: tuple) -> None:
+    """Permite solo DNS de api.groq.com y conexiones HTTPS a IP públicas."""
+    eventos_dns = {
+        "socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyname_ex",
+    }
+    if evento in eventos_dns and args:
+        destino = args[0]
+        if isinstance(destino, bytes):
+            destino = destino.decode("ascii", errors="replace")
+        if destino == "api.groq.com":
+            if evento != "socket.getaddrinfo" or (
+                len(args) > 1 and args[1] in (443, "https")
+            ):
+                return
+    if evento == "socket.connect" and len(args) == 2:
+        sock, direccion = args
+        if (direccion is not None and sock.family in (socket.AF_INET, socket.AF_INET6)
+                and len(direccion) > 1 and direccion[1] == 443):
+            try:
+                ip = ipaddress.ip_address(direccion[0])
+            except ValueError:
+                pass
+            else:
+                if ip.is_global:
+                    return
+    _proteger_red(evento, args)
+
+
+def _configuracion_groq():
+    """Activa Groq solo por opt-in y obtiene la clave exclusivamente del entorno/.env."""
+    os.environ.update(ENTORNO_LOCAL)
+    os.environ["USE_MOCK_LLM"] = "0"
+    os.environ["LLM_PROVIDER"] = "groq"
+    os.environ.pop("LLM_MODEL", None)
+    from src.config import cargar_configuracion
+
+    try:
+        return cargar_configuracion()
+    except ValueError:
+        raise ErrorLocal(
+            "Configura GROQ_API_KEY en el archivo .env antes de usar --ia-groq."
+        ) from None
+
+
 def _bloqueo(datos: Path):
     from filelock import FileLock
 
@@ -180,12 +224,19 @@ def proteger_http(app, puerto: int):
     return local
 
 
-def iniciar(datos: Path, puerto: int, demo_legada: bool = False) -> None:
+def iniciar(
+    datos: Path, puerto: int, demo_legada: bool = False, ia_groq: bool = False,
+) -> None:
     _exigir_python()
-    os.environ.update(ENTORNO_LOCAL)
-    sys.addaudithook(_proteger_red)
+    configuracion = None
+    if ia_groq:
+        configuracion = _configuracion_groq()
+        sys.addaudithook(_proteger_red_groq)
+    else:
+        os.environ.update(ENTORNO_LOCAL)
+        sys.addaudithook(_proteger_red)
     with _exclusivo(datos), _escuchar(puerto) as escucha:
-        _servir(datos, puerto, escucha, demo_legada)
+        _servir(datos, puerto, escucha, demo_legada, configuracion)
 
 
 def _plataforma(datos: Path):
@@ -197,7 +248,10 @@ def _plataforma(datos: Path):
     return Plataforma(directorio / "comercial.sqlite3", Almacen(directorio / "rag"))
 
 
-def _servir(datos: Path, puerto: int, escucha: socket.socket, demo_legada: bool) -> None:
+def _servir(
+    datos: Path, puerto: int, escucha: socket.socket, demo_legada: bool,
+    configuracion=None,
+) -> None:
     import uvicorn
 
     from src.api.main import crear_app
@@ -215,11 +269,17 @@ def _servir(datos: Path, puerto: int, escucha: socket.socket, demo_legada: bool)
         almacen = Almacen(datos)
         if not almacen.contar(TENANT):
             almacen.reemplazar(TENANT, construir_documentos(TENANT))
-        app = crear_app(almacen=almacen, configuracion=Configuracion(usar_mock=True))
+        app = crear_app(
+            almacen=almacen,
+            configuracion=configuracion or Configuracion(usar_mock=True),
+        )
     else:
         plataforma = _plataforma(datos)
         plataforma.sembrar()
-        app = crear_app(plataforma=plataforma)
+        app = crear_app(
+            plataforma=plataforma,
+            configuracion=configuracion or Configuracion(usar_mock=True),
+        )
 
     class ServidorLocal(uvicorn.Server):
         async def startup(self, sockets=None):
@@ -314,6 +374,10 @@ def main() -> int:
     arranque.add_argument("--puerto", type=_puerto, default=PUERTO)
     arranque.add_argument("--demo-legada", action="store_true",
                           help="Servidor aislado para fixtures históricos")
+    arranque.add_argument(
+        "--ia-groq", action="store_true",
+        help="Activa inferencia Groq; requiere GROQ_API_KEY en .env",
+    )
     comandos.add_parser("administrador").add_argument("--usuario", required=True)
     comandos.add_parser("indexar").add_argument("--tenant", required=True)
     comandos.add_parser("estado")
@@ -326,7 +390,7 @@ def main() -> int:
             case "instalar":
                 instalar(args.venv.resolve(), args.desarrollo)
             case "iniciar":
-                iniciar(datos, args.puerto, args.demo_legada)
+                iniciar(datos, args.puerto, args.demo_legada, args.ia_groq)
             case "administrador":
                 from getpass import getpass
 

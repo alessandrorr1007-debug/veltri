@@ -106,6 +106,24 @@ Para desarrollar y ejecutar las pruebas, añade `--desarrollo` al comando de ins
 Luego ejecuta `scripts/verificar.py` e instala el hook con `scripts/instalar_hooks.py`.
 Consulta los límites operativos y la propuesta académica en la [arquitectura](docs/arquitectura.md).
 
+## IA real opcional con Groq
+
+El perfil predeterminado conserva MockLLM y no realiza conexiones externas. Para habilitar
+inferencia real, guarda una clave nueva en `GROQ_API_KEY` dentro del archivo local `.env`
+(ignorado por Git) y ejecuta:
+
+```powershell
+py -3.14 scripts/veltri_local.py iniciar --ia-groq
+```
+
+El modelo predeterminado es `openai/gpt-oss-20b`, servido por Groq. Puedes definir
+`LLM_MODEL` en `.env` para seleccionar otro modelo compatible. El lanzador limita
+la salida de red al servicio de inferencia de Groq por HTTPS; el modo normal, las pruebas,
+la indexación y las demostraciones permanecen sin red y usan MockLLM. Las instrucciones y
+los datos de la consulta se envían a Groq para inferencia; no incluyas datos personales o
+credenciales. La clave permanece en `.env`, nunca en código, documentación ni GitHub.
+El uso de la API puede generar cargos según el modelo y la tarifa de la cuenta.
+
 ## Estructura
 
 | Ruta | Contenido |

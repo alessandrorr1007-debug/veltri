@@ -31,9 +31,9 @@ def crear_app(
     plataforma: Plataforma | None = None,
 ) -> FastAPI:
     """Fábrica de la aplicación FastAPI sin dependencias externas de CDN ni texto libre."""
-    config = configuracion or cargar_configuracion()
-    if plataforma is not None:
-        config = Configuracion(usar_mock=True)
+    config = configuracion or (
+        Configuracion(usar_mock=True) if plataforma is not None else cargar_configuracion()
+    )
     elif orquestador is None:
         orquestador = Orquestador(
             guiones=guiones or {},

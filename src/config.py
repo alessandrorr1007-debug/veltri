@@ -43,12 +43,12 @@ class Configuracion(Contrato):
 
     usar_mock: bool = True
     proveedor: str = "gemini"
-    modelo: str = Field(default="", pattern=r"^[A-Za-z0-9._-]*$")
+    modelo: str = Field(default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9._/-]*)?$")
     clave: SecretStr = Field(default_factory=lambda: SecretStr(""), repr=False, exclude=True)
 
     @model_validator(mode="after")
     def proveedor_valido(self) -> Self:
-        if self.proveedor != "gemini":
+        if self.proveedor not in ("gemini", "groq"):
             raise ValueError("Proveedor no admitido")
         if not self.usar_mock and (not self.modelo or not self.clave.get_secret_value()):
             raise ValueError("El modo real requiere modelo y clave configurados")
@@ -64,9 +64,14 @@ def cargar_configuracion(
     modo = valores.get("USE_MOCK_LLM", "1")
     if modo not in ("0", "1"):
         raise ValueError("USE_MOCK_LLM debe ser 0 o 1")
+    proveedor = valores.get("LLM_PROVIDER", "gemini")
+    modelo = valores.get("LLM_MODEL", "") or (
+        "openai/gpt-oss-20b" if proveedor == "groq" else ""
+    )
+    nombre_clave = "GROQ_API_KEY" if proveedor == "groq" else "GOOGLE_API_KEY"
     return Configuracion.model_validate({
         "usar_mock": modo == "1",
-        "proveedor": valores.get("LLM_PROVIDER", "gemini"),
-        "modelo": valores.get("LLM_MODEL", "") or "",
-        "clave": SecretStr(valores.get("GOOGLE_API_KEY", "") or ""),
+        "proveedor": proveedor,
+        "modelo": modelo,
+        "clave": SecretStr(valores.get(nombre_clave, "") or ""),
     })

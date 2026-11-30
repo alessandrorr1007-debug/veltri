@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.veltri_local import ErrorLocal, _proteger_red, instalar
+from scripts.veltri_local import ErrorLocal, _proteger_red, _proteger_red_groq, instalar
 from src.schemas.consulta import ConsultaResponse
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -201,3 +201,22 @@ def test_arranque_multiempresa_predeterminado_sin_catalogo_anonimo(tmp_path):
     assert (datos / "plataforma/comercial.sqlite3").is_file()
     with _servidor(datos, puerto, legado=False):
         assert _peticion(puerto, "/catalogo")[0] == 401
+
+
+def test_groq_egreso_permite_solo_dns_y_https_publico():
+    _proteger_red_groq(
+        "socket.getaddrinfo",
+        ("api.groq.com", 443, socket.AF_UNSPEC, socket.SOCK_STREAM, 0),
+    )
+    _proteger_red_groq("socket.gethostbyname", ("api.groq.com",))
+    sock = SimpleNamespace(family=socket.AF_INET)
+    _proteger_red_groq("socket.connect", (sock, ("8.8.8.8", 443)))
+    with pytest.raises(PermissionError):
+        _proteger_red_groq(
+            "socket.getaddrinfo",
+            ("otro-dominio.example", 443, socket.AF_UNSPEC, socket.SOCK_STREAM, 0),
+        )
+    with pytest.raises(PermissionError):
+        _proteger_red_groq("socket.connect", (sock, ("8.8.8.8", 80)))
+    with pytest.raises(PermissionError):
+        _proteger_red_groq("socket.connect", (sock, ("192.168.1.10", 443)))
