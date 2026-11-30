@@ -211,6 +211,8 @@ class GroqLLM:
             return esquema.model_validate_json(texto)
         except (ValidationError, TypeError, ValueError):
             raise ErrorModelo("proveedor_no_disponible_o_respuesta_invalida") from None
+
+
 def get_llm(
     *, configuracion: Configuracion | None = None, respuestas: list[dict[str, Any]] | None = None
 ) -> Modelo:
