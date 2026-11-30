@@ -34,7 +34,7 @@ def crear_app(
     config = configuracion or (
         Configuracion(usar_mock=True) if plataforma is not None else cargar_configuracion()
     )
-    elif orquestador is None:
+    if plataforma is None and orquestador is None:
         orquestador = Orquestador(
             guiones=guiones or {},
             configuracion=config,
