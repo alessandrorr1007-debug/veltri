@@ -22,7 +22,7 @@ almacén de conocimiento RAG (`src/knowledge/`), herramientas deterministas (`sr
 fachada API FastAPI (`src/api/main.py`) e interfaz web local (`frontend/`).
 
 - **D1 Ventas:** A1 Interpretación de intención, A2 Armado de configuración, A3 Cotización formal.
-- **D2 Técnico:** A4 Validación de compatibilidad técnica, TDP, sockets y cuello de botella.
+- **D2 Técnico:** A4 Validación de compatibilidad técnica según las reglas del catálogo sintético.
 - **D3 Inventario:** A5 Verificación de stock disponible por SKU en almacén.
 - **D4 Pedidos y Pagos:** A6 Comparación de importes, A7 Registro de borradores idempotentes, A8 Seguimiento de pedidos.
 
@@ -124,19 +124,73 @@ los datos de la consulta se envían a Groq para inferencia; no incluyas datos pe
 credenciales. La clave permanece en `.env`, nunca en código, documentación ni GitHub.
 El uso de la API puede generar cargos según el modelo y la tarifa de la cuenta.
 
-## Estructura
+## Estructura y navegación del repositorio
 
-| Ruta | Contenido |
+El **frontend** está en `frontend/` y el **backend Python** en `src/`. Se mantienen
+estas rutas para preservar los imports, el instalador y las pruebas existentes.
+
+### Aplicación
+
+| Ubicación | Responsabilidad |
 |---|---|
-| `AGENTS.md` | Invariantes y reglas de desarrollo |
-| `src/` | API, grafo, agentes, contratos, herramientas, RAG y demos académicas |
-| `frontend/` | Consola web local |
-| `data/` | Catálogo, compatibilidad y políticas sintéticas |
-| `evals/` | Casos dorados CP-1 a CP-7 y línea base protegida |
-| `scripts/` | Verificación, protección, exportación y demos |
-| `tests/` | Pruebas unitarias y de integración |
-| `docs/` | Arquitectura, Deep Agents y registro operativo de LangSmith |
-| `.github/workflows/` | Verificación continua en `main` |
+| [frontend/](frontend/) | Interfaz web: HTML, CSS y JavaScript |
+| [frontend/index.html](frontend/index.html) | Entrada de la interfaz |
+| [frontend/js/api.js](frontend/js/api.js) | Comunicación con la API |
+| [frontend/js/app.js](frontend/js/app.js) | Comportamiento de la interfaz |
+| [frontend/css/](frontend/css/) | Estilos y tokens visuales |
+| [src/](src/) | Backend completo |
+| [src/api/main.py](src/api/main.py) | Entrada de FastAPI y rutas comerciales |
+| [src/api/empresas.py](src/api/empresas.py) | Sesiones, autorización y gestión de empresas |
+| [src/plataforma.py](src/plataforma.py) | Persistencia comercial SQLite y aislamiento por tenant |
+| [src/graph/](src/graph/) | Orquestación LangGraph, estado y nodos |
+| [src/core/](src/core/) | Modelos, seguridad, autonomía, decisiones y HITL |
+| [src/schemas/](src/schemas/) | Contratos Pydantic de entrada y salida |
+| [src/tools/](src/tools/) | Cálculos y herramientas deterministas |
+| [src/knowledge/](src/knowledge/) | Recuperación RAG, ingesta e índice Chroma |
+| [src/config.py](src/config.py) | Configuración del backend |
+
+### Agentes y demostraciones
+
+| Ubicación | Responsabilidad |
+|---|---|
+| [src/agents/d1_ventas/](src/agents/d1_ventas/) | A1 interpretación, A2 armado y A3 cotización |
+| [src/agents/d2_tecnico/](src/agents/d2_tecnico/) | A4 compatibilidad |
+| [src/agents/d3_inventario/](src/agents/d3_inventario/) | A5 inventario |
+| [src/agents/d4_pedidos/](src/agents/d4_pedidos/) | A6 pagos, A7 pedidos y A8 seguimiento |
+| [src/academic/](src/academic/) | Demostraciones independientes de Deep Agents, LCEL y HITL |
+| [src/academic/deep_agents_semana11.py](src/academic/deep_agents_semana11.py) | Coordinador académico, especialistas y memoria virtual |
+
+### Datos, pruebas y operación
+
+| Ubicación | Responsabilidad |
+|---|---|
+| [data/](data/) | Catálogo, compatibilidad y políticas sintéticas |
+| [evals/](evals/) | Casos dorados, evaluación académica, supuestos económicos y línea base protegida |
+| [src/economia.py](src/economia.py) | TCO, ROI, payback, VAN y escalabilidad económica |
+| [tests/](tests/) | Pruebas unitarias y de integración |
+| [scripts/veltri_local.py](scripts/veltri_local.py) | Instalación, inicio y operación local |
+| [scripts/verificar.py](scripts/verificar.py) | Verificación integral |
+| [scripts/](scripts/) | Demos, mediciones, exportación y controles de desarrollo |
+| [.github/workflows/](.github/workflows/) | Integración continua en main |
+| [requirements.txt](requirements.txt) | Dependencias de ejecución |
+| [requirements-dev.txt](requirements-dev.txt) | Dependencias de desarrollo |
+| [pyproject.toml](pyproject.toml) | Configuración del proyecto Python |
+| [.env.example](.env.example) | Ejemplo de configuración sin secretos |
+
+Los datos persistentes generados durante la ejecución se mantienen localmente en
+`chroma_db/plataforma/`. No deben confundirse con los datos sintéticos versionados
+ni publicarse con información privada o credenciales.
+
+### Documentación técnica y SDD
+
+| Ubicación | Responsabilidad |
+|---|---|
+| [AGENTS.md](AGENTS.md) | Constitución técnica, invariantes y reglas de desarrollo |
+| [docs/arquitectura.md](docs/arquitectura.md) | Arquitectura, especificaciones, trazabilidad SDD, despliegue y evaluación económica |
+| [docs/agentes/deep-agents-semana11.md](docs/agentes/deep-agents-semana11.md) | Documentación del Deep Agent |
+| [docs/evidencias/](docs/evidencias/) | Registro operativo histórico protegido; no es una carpeta de entregables académicos generales |
+
+Los diagramas BPMN del informe se gestionan fuera del repositorio.
 
 ## Uso de IA
 Codex asistió en la preparación, datos sintéticos, documentación y pruebas.
