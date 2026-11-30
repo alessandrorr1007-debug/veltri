@@ -56,8 +56,6 @@ def comprobar_estructura(raiz: Path = RAIZ) -> int:
         "data/catalogo.json",
         "data/compatibilidad.json",
         "data/politicas.md",
-        "docs/bpmn_as_is.bpmn",
-        "docs/bpmn_to_be.bpmn",
         "AGENTS.md",
         "docs/arquitectura.md",
         "docs/agentes/deep-agents-semana11.md",

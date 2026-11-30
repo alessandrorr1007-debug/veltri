@@ -71,7 +71,7 @@ flowchart TB
 
 En la demo de semana 10, `create_deep_agent` conecta al coordinador con `write_todos` y `task`. Los especialistas DA-Catalogo (D3) y DA-Revision (D4) trabajan con evidencia sintética. La fase 2 de semana 11 añade lectura y escritura en el estado virtual del grafo y prompts específicos por rol.
 
-Los BPMN [AS-IS](bpmn_as_is.bpmn) y [TO-BE](bpmn_to_be.bpmn) documentan el proceso. El TO-BE encadena A2 → A4 → A5 → A3, mientras que el grafo comercial selecciona un único dominio por consulta.
+Los modelos BPMN se gestionan fuera del repositorio, en el informe académico. El TO-BE encadena A2 → A4 → A5 → A3, mientras que el grafo comercial selecciona un único dominio por consulta.
 
 ## Contratos y datos
 
@@ -371,8 +371,7 @@ La aprobación y la identidad de cada revisor quedan pendientes.
 
 **Organización y proceso.** Veltri Tecnologic representa una organización de atención y venta
 de equipos de cómputo en soles. Clientes, personal de ventas, inventario y revisión humana son
-actores del escenario sintético. Los BPMN [AS-IS](bpmn_as_is.bpmn) y [TO-BE](bpmn_to_be.bpmn) se
-conservan como contexto de proceso. El TO-BE propone una secuencia de dominios que el DAG actual
+actores del escenario sintético. Los modelos BPMN se gestionan en el informe académico como contexto de proceso. El TO-BE propone una secuencia de dominios que el DAG actual
 no ejecuta como una sola transacción.
 
 | Elemento | Borrador preparado | Estado |
@@ -642,7 +641,7 @@ El proveedor permanece en cero. [Mediciones de la semana 12](#mediciones-y-evide
 | Cierre de atención, excepciones y errores | Asesor comunica resultado y corrige discrepancias. | Se incluye comunicación, reproceso residual y tiempo de HITL cuando corresponda. |
 | Pasos del BPMN fuera de valoración | Pagos, despacho, ensamble y registro final permanecen fuera del alcance común. | A6 y A7 demuestran comparaciones y borradores. No se les asignan beneficios por conciliación, cobro, venta, despacho ni ensamble. |
 
-Los [BPMN AS-IS](bpmn_as_is.bpmn) y [TO-BE](bpmn_to_be.bpmn) son mapas de referencia.
+Los BPMN AS-IS y TO-BE son mapas de referencia que se gestionan fuera del repositorio.
 El TO-BE propone encadenar dominios y contempla IGV, conciliación y registro.
 El piloto vigente selecciona una ruta por consulta y la hipótesis modela tareas asistidas
 de los dominios comprobados. Los tiempos siguientes son minutos activos de una atención
@@ -791,10 +790,10 @@ del prototipo. Esta ampliación se documentó después de las dos iteraciones or
 Sus seis revisiones siguen pendientes. La constitución, las especificaciones y el plan
 actualizados también quedan disponibles para revisión humana.
 
-El archivo [BPMN multiempresa](bpmn_multiempresa.bpmn) contiene los dos modelos vigentes. El AS-IS representa
-la atención manual de cada empresa como hipótesis de trabajo. El TO-BE agrega autenticación,
-selección autorizada, consulta y revisión. Los BPMN [AS-IS original](bpmn_as_is.bpmn) y
-[TO-BE original](bpmn_to_be.bpmn) conservan el alcance histórico de una tienda.
+El mapeo multiempresa se gestiona fuera del repositorio. El AS-IS representa la atención
+manual de cada empresa como hipótesis de trabajo. El TO-BE agrega autenticación,
+selección autorizada, consulta y revisión. Los modelos originales corresponden al alcance
+histórico de una tienda.
 
 | Tarea | Diseño y condición de aceptación | Requisito |
 |---|---|---|

@@ -135,7 +135,7 @@ El uso de la API puede generar cargos según el modelo y la tarifa de la cuenta.
 | `evals/` | Casos dorados CP-1 a CP-7 y línea base protegida |
 | `scripts/` | Verificación, protección, exportación y demos |
 | `tests/` | Pruebas unitarias y de integración |
-| `docs/` | Arquitectura, Deep Agents, BPMN y registro operativo de LangSmith |
+| `docs/` | Arquitectura, Deep Agents y registro operativo de LangSmith |
 | `.github/workflows/` | Verificación continua en `main` |
 
 ## Uso de IA
