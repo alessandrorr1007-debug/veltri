@@ -415,6 +415,13 @@ def main() -> int:
     except ErrorLocal as error:
         print(str(error), file=sys.stderr)
         return 1
+    except SyntaxError as error:
+        archivo = Path(error.filename).name if error.filename else "archivo"
+        print(
+            f"Falló la operación local (SyntaxError en {archivo}:{error.lineno}: {error.msg}).",
+            file=sys.stderr,
+        )
+        return 1
     except Exception as error:
         print(f"Falló la operación local ({type(error).__name__}).", file=sys.stderr)
         return 1
