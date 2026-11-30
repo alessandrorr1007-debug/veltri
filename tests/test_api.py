@@ -142,6 +142,7 @@ def test_cp3_stock_agotado_sugiere_alternativas():
     assert datos.stock is not None
     assert datos.stock.faltantes[0].sku == "CPU-AMD-5500"
     assert "stock_insuficiente" in datos.motivos
+    assert "CPU-AMD-5600" in datos.alternativas["CPU-AMD-5500"]
 
 
 def test_cp4_presupuesto_insuficiente_no_genera_proforma():
@@ -159,6 +160,7 @@ def test_cp4_presupuesto_insuficiente_no_genera_proforma():
     assert datos.cotizacion is None
     assert not datos.genera_proforma
     assert "sin_configuracion_en_rango" in datos.motivos
+    assert datos.minimo_catalogo_centimos == 343200
 
 
 @pytest.mark.parametrize("monto_pagado", [9999, 10000, 10001])
@@ -231,6 +233,20 @@ def test_cp7_armador_por_rangos_nunca_supera_presupuesto(maximo):
     assert datos.status == "revision_humana"
     if datos.cotizacion is not None:
         assert datos.cotizacion.total_centimos <= maximo
+
+
+@pytest.mark.parametrize(("mensaje", "total"), [
+    ("5000 a más", 500000),
+    ("Quiero cotizar la PC completa lo más barato posible", 239900),
+])
+def test_cp7_rangos_abiertos_desde_texto(mensaje, total):
+    respuesta = cliente_api("armar").post("/consulta", json={
+        "mensaje": mensaje, "canal": "web", "tenant_id": "veltri",
+    })
+    assert respuesta.status_code == 200
+    datos = ConsultaResponse.model_validate(respuesta.json())
+    assert datos.cotizacion is not None
+    assert datos.cotizacion.total_centimos == total
 
 
 def test_formato_anidado_consulta():

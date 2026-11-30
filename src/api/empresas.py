@@ -7,10 +7,32 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field
 
 from src.plataforma import Acceso, Empresa, Identificador, Operaciones, Producto, Rol
+from src.proceso_comercial import ProcesosComerciales, TransicionInvalida
 from src.schemas.base import SKU, Contrato, HashPedido
+from src.schemas.consulta import ConsultaResponse
 from src.schemas.hitl import ResolucionRevision
+from src.schemas.proceso import (
+    EventoProceso,
+    IdProceso,
+    ProcesoComercial,
+    Requerimiento,
+    VistaNotificaciones,
+    VistaProcesos,
+)
 
 COOKIE = "veltri_sesion"
+PORTALES = {
+    "http://localhost:3000": ("cliente", "veltri_cliente"),
+    "http://localhost:3001": ("personal", "veltri_personal"),
+}
+
+
+def portal(request: Request) -> tuple[str, str]:
+    return PORTALES.get(request.headers.get("origin"), ("integrado", COOKIE))
+
+
+def rol_en_portal(tipo: str, rol: str) -> bool:
+    return tipo == "integrado" or (rol == "cliente") == (tipo == "cliente")
 
 
 class Credenciales(Contrato):
@@ -27,9 +49,12 @@ class Permiso(Contrato):
 
 
 def identificar(request: Request):
-    identidad = request.app.state.plataforma.identidad(request.cookies.get(COOKIE))
+    tipo, cookie = portal(request)
+    identidad = request.app.state.plataforma.identidad(request.cookies.get(cookie))
     if identidad is None:
         raise HTTPException(401)
+    if tipo == "cliente" and identidad["general"]:
+        raise HTTPException(403)
     return identidad
 
 
@@ -39,7 +64,7 @@ def autorizar(request: Request):
     identidad = identificar(request)
     tenants = request.headers.getlist("X-Veltri-Tenant")
     acceso = plataforma.acceso(identidad, tenants[0]) if len(tenants) == 1 else None
-    if acceso is None:
+    if acceso is None or not rol_en_portal(portal(request)[0], acceso.rol):
         raise HTTPException(403)
     return acceso
 
@@ -60,37 +85,124 @@ class Resolver(Contrato):
     accion: Literal["aprobar_demo", "rechazar", "solicitar_correccion"]
 
 
+def respuesta_proceso(proceso: ProcesoComercial) -> ConsultaResponse:
+    pendientes = {
+        "alternativas", "abastecimiento", "sin_cotizacion", "cotizacion_enviada",
+        "pago_pendiente", "revision_pago",
+    }
+    requiere_revision = proceso.estado in pendientes
+    return ConsultaResponse(
+        status="revision_humana" if requiere_revision else "completado",
+        intencion="informacion", hitl_requerido=requiere_revision,
+        mensaje="Estado actualizado en el proceso comercial de demostración.",
+        motivos=(proceso.motivos or ["proceso_en_curso"]) if requiere_revision else [],
+        fuentes=["data/catalogo.json", "data/compatibilidad.json", "data/politicas.md"],
+        proceso=proceso,
+    )
+
+
 def rutas_empresas(plataforma):
     router = APIRouter(prefix="/plataforma")
 
+    @router.post("/registro", status_code=201)
+    def registrar_cliente(credenciales: Credenciales, request: Request):
+        if portal(request)[0] != "cliente":
+            raise HTTPException(403)
+        try:
+            plataforma.registrar_cliente(credenciales.usuario, credenciales.clave)
+        except sqlite3.IntegrityError:
+            raise HTTPException(409) from None
+        except BlockingIOError:
+            raise HTTPException(429) from None
+        return {"registrado": True}
+
+    @router.get("/procesos")
+    def procesos(acceso: Annotated[Acceso, Depends(autorizar)]) -> VistaProcesos:
+        return VistaProcesos(procesos=ProcesosComerciales(plataforma, acceso).listar())
+
+    @router.get("/notificaciones")
+    def notificaciones(acceso: Annotated[Acceso, Depends(autorizar)]) -> VistaNotificaciones:
+        return VistaNotificaciones(
+            notificaciones=ProcesosComerciales(plataforma, acceso).notificaciones(),
+        )
+
+    @router.post("/procesos", status_code=201)
+    def solicitar_proceso(
+        requisito: Requerimiento, acceso: Annotated[Acceso, Depends(autorizar)],
+    ) -> ConsultaResponse:
+        try:
+            return respuesta_proceso(ProcesosComerciales(plataforma, acceso).solicitar(requisito))
+        except ValueError:
+            raise HTTPException(422) from None
+
+    @router.post("/procesos/{id_proceso}/eventos")
+    def evento_proceso(
+        id_proceso: IdProceso, evento: EventoProceso, acceso: Annotated[Acceso, Depends(autorizar)],
+        request: Request,
+    ) -> ConsultaResponse:
+        if portal(request)[0] == "cliente" and (
+            evento.accion == "reportar_pago" and evento.comprobante is None
+        ):
+            raise HTTPException(422)
+        try:
+            actualizado = ProcesosComerciales(plataforma, acceso).actuar(id_proceso, evento)
+            return respuesta_proceso(actualizado)
+        except LookupError:
+            raise HTTPException(404) from None
+        except TransicionInvalida:
+            raise HTTPException(409) from None
+        except ValueError:
+            raise HTTPException(422) from None
+
     @router.post("/sesion")
     def sesion(credenciales: Credenciales, request: Request, response: Response):
+        tipo, cookie = portal(request)
         try:
             token = plataforma.login(credenciales.usuario, credenciales.clave)
         except BlockingIOError:
             raise HTTPException(429) from None
         if token is None:
             raise HTTPException(401)
-        anterior = request.cookies.get(COOKIE)
+        if tipo != "integrado":
+            identidad = plataforma.identidad(token)
+            empresas_autorizadas = (
+                plataforma.acceso(identidad, empresa["id"])
+                for empresa in plataforma.empresas(identidad)
+            )
+            general_personal = tipo == "personal" and identidad["general"]
+            if not general_personal and not any(
+                a and rol_en_portal(tipo, a.rol) for a in empresas_autorizadas
+            ):
+                plataforma.logout(token)
+                raise HTTPException(403)
+        anterior = request.cookies.get(cookie)
         if anterior:
             plataforma.logout(anterior)
-        response.set_cookie(COOKIE, token, httponly=True, samesite="strict", max_age=8 * 3600)
+        response.set_cookie(cookie, token, httponly=True, samesite="strict", max_age=8 * 3600)
         return {"autenticado": True}
 
     @router.delete("/sesion")
     def salir(request: Request, response: Response):
-        token = request.cookies.get(COOKIE)
+        _, cookie = portal(request)
+        token = request.cookies.get(cookie)
         if token:
             plataforma.logout(token)
-        response.delete_cookie(COOKIE, httponly=True, samesite="strict")
+        response.delete_cookie(cookie, httponly=True, samesite="strict")
         return {"autenticado": False}
 
     @router.get("/empresas")
-    def empresas(identidad: Annotated[sqlite3.Row, Depends(identificar)]):
+    def empresas(request: Request, identidad: Annotated[sqlite3.Row, Depends(identificar)]):
         empresas = plataforma.empresas(identidad)
         for empresa in empresas:
             acceso = plataforma.acceso(identidad, empresa["id"])
             empresa["rol"] = acceso.rol if acceso else None
+        tipo, _ = portal(request)
+        if tipo != "integrado":
+            empresas = [
+                e for e in empresas
+                if (tipo == "personal" and identidad["general"])
+                or (e["rol"] and rol_en_portal(tipo, e["rol"]))
+            ]
         return {"empresas": empresas, "general": bool(identidad["general"])}
 
     @router.post("/empresas/{tenant}", status_code=201, dependencies=[Depends(exigir_general)])
@@ -105,6 +217,8 @@ def rutas_empresas(plataforma):
 
     @router.put("/empresas/{tenant}")
     def editar(tenant: Identificador, empresa: Empresa, request: Request):
+        if portal(request)[0] == "cliente":
+            raise HTTPException(403)
         identidad = identificar(request)
         actual = plataforma.acceso(identidad, tenant)
         if not identidad["general"] and (actual is None or not actual.gestor or not empresa.activa):

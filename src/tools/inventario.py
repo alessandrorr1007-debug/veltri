@@ -1,4 +1,4 @@
-"""Consulta de stock y alternativas; nunca reserva ni altera inventario."""
+"""Stock, alternativas y cálculo de saldos de inventario sintético."""
 
 from typing import Any
 
@@ -25,3 +25,15 @@ def alternativas(catalogo: Catalogo, sku: str) -> list[str]:
             if p["sku"] != sku and p["stock"] > 0
             and all(p["especificaciones"].get(k) == spec[k]
                     for k in ("socket", "ram_tipo") if k in spec)]
+
+
+def existencias_tras_pedido(catalogo: Catalogo, cantidades: dict[str, int]) -> list[dict[str, Any]]:
+    """Devuelve fichas nuevas con el saldo. La transacción pertenece al almacén."""
+    if not comprobar_stock(catalogo, cantidades)["disponible"]:
+        raise ValueError("Stock insuficiente")
+    productos = []
+    for sku, cantidad in cantidades.items():
+        producto = catalogo.obtener(sku)
+        producto["stock"] -= cantidad
+        productos.append(producto)
+    return productos

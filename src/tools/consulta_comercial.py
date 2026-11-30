@@ -124,11 +124,26 @@ def inferir_parametros_consulta(
 
     solo_rtx = "rtx" in msg_norm
 
-    if es_cotizacion and monto_match:
+    if not monto_match:
+        monto_match = re.search(r"\b(\d{3,6})(?=\s+(?:a\s+mas|en\s+adelante)\b)", msg_norm)
+    es_minimo = monto_match and re.match(
+        r"\s*(?:soles\s*)?(?:a\s+mas|en\s+adelante)\b", msg_norm[monto_match.end():]
+    )
+    if monto_match and (es_cotizacion or es_minimo):
         monto_soles = int(monto_match.group(1))
         monto_centimos = monto_soles * 100
-        solicitud_armado = ArmadoRequest(maximo_centimos=monto_centimos, solo_rtx=solo_rtx)
+        solicitud_armado = ArmadoRequest(
+            minimo_centimos=monto_centimos if es_minimo else 0,
+            maximo_centimos=None if es_minimo else monto_centimos,
+            solo_rtx=solo_rtx,
+        )
         return "armar", ParametrosArmado(tipo="armar", solicitud=solicitud_armado)
+
+    if re.search(r"\blo mas barat[oa]\b", msg_norm) and (
+        es_cotizacion or re.search(r"\b(?:pc|computadora)\b", msg_norm)
+        or re.fullmatch(r"lo mas barat[oa][.!?]?", msg_norm.strip())
+    ):
+        return "armar", ParametrosArmado(tipo="armar", solicitud=ArmadoRequest(solo_rtx=solo_rtx))
 
     # 2. Detección de consulta de stock sobre componente específico
     es_stock = any(k in msg_norm for k in ("stock", "disponible", "disponibilidad", "hay stock"))

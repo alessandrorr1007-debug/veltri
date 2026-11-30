@@ -261,6 +261,10 @@ def responder(state: EstadoFlujo) -> dict[str, Any]:
         "motivos": sorted(motivos),
         "fuentes": decision.fuentes,
         "mensaje": "Resultado de demostración; consulta fuentes y evidencia antes de operar.",
+        "alternativas": estado.alternativas,
+        "minimo_catalogo_centimos": (
+            estado.minimo_catalogo_centimos if "sin_configuracion_en_rango" in motivos else None
+        ),
     }
     if payload is not None:
         campo, intencion = {

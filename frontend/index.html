@@ -54,18 +54,26 @@
 
   <!-- Contenedor Principal de Vistas -->
   <main class="main-content">
-    <form id="sesion-local" class="panel-card panel-empresas">
-      <h2>Acceso local</h2>
+    <details id="acceso-administrativo" class="panel-card panel-empresas">
+      <summary>Administrar empresas</summary>
+      <form id="sesion-local">
       <label>Usuario <input name="usuario" autocomplete="username" required></label>
-      <label>Contraseña <input name="clave" type="password" autocomplete="current-password" required></label>
+      <label>Contraseña <input name="clave" type="password" autocomplete="current-password" minlength="12" required></label>
       <button class="btn-primary">Ingresar</button>
       <p role="status" id="estado-sesion"></p>
-    </form>
+      </form>
+      <button type="button" id="registro-cliente" class="btn-secondary" hidden>Crear cuenta de cliente</button>
+    </details>
     <div id="espacio-empresa" hidden>
       <div class="empresa-barra">
         <p id="descripcion-empresa"></p>
         <button type="button" id="salir-local" class="btn-primary">Cerrar sesión</button>
       </div>
+      <details id="notificaciones-cliente" class="panel-card panel-empresas" hidden>
+        <summary>Notificaciones</summary>
+        <p id="estado-notificaciones" role="status"></p>
+        <ul id="lista-notificaciones"></ul>
+      </details>
       <details id="panel-empresas" class="panel-card panel-empresas">
         <summary>Historial y administración</summary>
         <div id="gestion-empresa"></div>

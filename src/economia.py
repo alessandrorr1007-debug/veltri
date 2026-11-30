@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import sys
 from dataclasses import asdict, dataclass, fields, replace
 from decimal import ROUND_CEILING, Decimal, localcontext
 from pathlib import Path
@@ -367,4 +368,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     raise SystemExit(main())

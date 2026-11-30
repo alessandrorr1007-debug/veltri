@@ -85,6 +85,23 @@ def test_registro_edicion_y_persistencia(entorno, tmp_path):
     assert "Hardware Local" in consulta(client, "hardware_local", mensaje="Hola").mensaje
 
 
+def test_demo_sin_sesion_aislada_de_las_empresas(entorno):
+    plataforma, _ = entorno
+    anonimo = TestClient(crear_app(plataforma=plataforma))
+    assert anonimo.get("/demo/catalogo").status_code == 200
+    assert anonimo.get("/catalogo", headers=cabecera("veltri")).status_code == 401
+    assert anonimo.get("/plataforma/procesos", headers=cabecera("veltri")).status_code == 401
+    datos = {"mensaje": "Quiero cotizar una PC por S/ 3500", "canal": "web", "tenant_id": "veltri"}
+    respuesta = anonimo.post("/demo/consulta", json=datos)
+    assert respuesta.status_code == 200
+    assert ConsultaResponse.model_validate(respuesta.json()).cotizacion is not None
+    assert anonimo.post("/demo/consulta", json={**datos, "tenant_id": "andina"}).status_code == 403
+    assert anonimo.post("/demo/consulta", json={**datos, "parametros": {
+        "tipo": "pedido", "confirmar_borrador": True,
+        "solicitud": {"cliente": "demo_cliente", "seleccion": {SKU: 1}, "canal": "web"},
+    }}).status_code == 403
+
+
 def test_sesion_permisos_y_tenant_no_falsificable(entorno):
     plataforma, clave = entorno
     anonimo = TestClient(crear_app(plataforma=plataforma))

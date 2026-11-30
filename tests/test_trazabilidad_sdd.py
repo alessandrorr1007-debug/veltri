@@ -25,6 +25,8 @@ REQUISITOS = frozenset("""
     LOCAL-INST LOCAL-CICLO LOCAL-DATOS LOCAL-RED
     ECO-COST ECO-FLUJO ECO-SENS ECO-REP
     MULTI-ORG MULTI-AUTH MULTI-CAT MULTI-OPS MULTI-LOCAL MULTI-ECO
+    TOBE-1 TOBE-2 TOBE-3 TOBE-4 TOBE-5 TOBE-6
+    PORTAL-2 PORTAL-3
 """.split())
 ENCABEZADO = (
     "| ID | Requisito | Especificación de aceptación | Componente | Código | Pruebas | Resultado |"

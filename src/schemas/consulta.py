@@ -4,7 +4,8 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, model_validator
 
-from src.schemas.base import Contrato, Falso, Fuente, Motivo, Texto
+from src.schemas.base import SKU, Contrato, Falso, Fuente, Motivo, Texto
+from src.schemas.proceso import ProcesoComercial
 from src.schemas.resultados import (
     ResultadoCotizacion,
     ResultadoPago,
@@ -34,16 +35,29 @@ class ConsultaResponse(Contrato):
     stock: ResultadoStock | None = None
     pago: ResultadoPago | None = None
     pedido: ResultadoPedido | None = None
+    alternativas: dict[SKU, list[SKU]] = Field(default_factory=dict)
+    minimo_catalogo_centimos: int | None = Field(default=None, strict=True, gt=0)
+    proceso: ProcesoComercial | None = None
 
     @model_validator(mode="after")
     def estados_coherentes(self) -> Self:
+        if self.alternativas and (
+            self.stock is None
+            or not self.alternativas.keys() <= {item.sku for item in self.stock.faltantes}
+        ):
+            raise ValueError("Las alternativas requieren un SKU faltante")
+        if self.minimo_catalogo_centimos is not None and (
+            "sin_configuracion_en_rango" not in self.motivos
+            or self.status != "revision_humana" or self.cotizacion is not None
+        ):
+            raise ValueError("El mínimo requiere un armado sin solución en el rango")
         payloads = [self.cotizacion, self.tecnico, self.stock, self.pago, self.pedido]
         if self.status == "completado" and (self.hitl_requerido or self.motivos):
             raise ValueError("Un resultado pendiente no puede declararse completado")
         if self.status == "revision_humana" and (not self.hitl_requerido or not self.motivos):
             raise ValueError("La revisión debe tener flag y motivos")
         if self.status in ("error", "bloqueado"):
-            if any(p is not None for p in payloads) or not self.motivos:
+            if any(p is not None for p in payloads) or self.proceso is not None or not self.motivos:
                 raise ValueError("Error o bloqueo no admite resultados y requiere motivo")
         if self.archivado_en_dlq and self.status != "bloqueado":
             raise ValueError("DLQ solo puede declararse en estado bloqueado")

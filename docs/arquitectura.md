@@ -204,6 +204,78 @@ análisis posterior; no constituyen medición de costo de un proveedor.
 
 ## Especificaciones y trazabilidad SDD
 
+### Proceso comercial TO-BE
+
+**Portales locales.** El portal cliente (`localhost:3000`) y el panel del personal
+(`localhost:3001`) consumen una única API (`localhost:8765`), con SQLite, LangGraph,
+RAG y agentes compartidos. Cada origen tiene su cookie de sesión y se autoriza por rol.
+El registro público crea únicamente clientes del tenant sintético Veltri. El personal
+puede actuar sobre expedientes de sus empresas y el cliente solo sobre los propios.
+
+| ID | Criterio de aceptación de los portales |
+|---|---|
+| PORTAL-1 | El lanzador reserva los tres puertos antes de servir y los libera al detener. |
+| PORTAL-2 | El backend acepta los dos orígenes locales exactos y rechaza orígenes y cruces de rol ajenos. |
+| PORTAL-3 | Una cotización creada por el cliente aparece en el panel del personal. La verificación humana actualiza el seguimiento y las notificaciones del cliente. |
+
+La implementación se divide en arranque local, sesiones y registro, integración de vistas
+por rol, y verificación de extremo a extremo con dos orígenes y cuentas independientes.
+
+La fuente funcional de este proceso es el diagrama SVG suministrado por el usuario. El cliente solicita, acepta, declina o pide ajustes. Veltri calcula y conserva la propuesta. Ventas verifica el abastecimiento y la evidencia de pago en la demo. La base local conserva cada transición y el resultado se entrega en la sesión autenticada.
+
+| ID | Actividad o compuerta BPMN | Diseño y criterio de aceptación |
+|---|---|---|
+| TOBE-1 | Recibir y registrar solicitud. Analizar y seleccionar componentes. | Entrada tipada y seguridad antes del grafo. A1 y A2 interpretan y seleccionan con catálogo del tenant. Se persiste la solicitud estructurada sin texto libre. |
+| TOBE-2 | Verificar compatibilidad, proponer alternativas, consultar stock y abastecimiento. | A4 y A5 evalúan la selección. Las alternativas requieren nueva validación. Ventas decide si puede abastecer y el sistema vuelve a consultar el stock. Una negativa termina sin cotización. |
+| TOBE-3 | Generar, guardar y enviar cotización. Esperar aceptación, declinación o ajustes. | A3 calcula una cotización versionada; la entrega se registra en la bandeja local. Ajustar vuelve a la selección. Declinar cierra la solicitud. |
+| TOBE-4 | Registrar pedido, validar pago, contactar ante discrepancia y esperar regularización o vencimiento. | A7 usa la idempotencia existente. A6 compara centavos. Solo una decisión humana con evidencia sintética y monto correcto puede autorizar. La fecha límite bloquea regularizaciones tardías. |
+| TOBE-5 | Autorizar o rechazar, actualizar y notificar resultado. | El resultado durable se muestra a su propietario dentro del tenant. A8 consulta la operación por clave. No hay cargo ni despacho real. |
+| TOBE-6 | Exponer alternativas y mínimo, reconocer rangos abiertos y emitir JSON UTF-8. | CP-3 y CP-4 comprueban el contrato y la UI. CP-7 cubre «a más» y «lo más barato». La CLI de economía se ejecuta con una tubería que decodifica UTF-8. |
+
+El flujo se ejecuta en `src/graph/proceso.py` y mantiene el DAG de consultas individuales de `POST /consulta`. Un evento autorizado abre un tramo acotado del grafo. SQLite guarda el estado y cada versión en la misma transacción. El cliente ve la cotización y el resultado en **Historial y administración**, con actualización al abrir el panel o pulsar **Actualizar solicitudes**.
+
+```mermaid
+flowchart TD
+    Solicitud --> A1 --> Seleccion{Selección explícita}
+    Seleccion -->|No| A2
+    Seleccion -->|Sí| A4
+    A2 -->|Propuesta| A4
+    A2 -->|Fuera de rango| SinCotizacion
+    A4 -->|Conflicto| Ajustes
+    A4 -->|Compatible en datos| A5
+    A5 -->|Faltante| Abastecimiento
+    Abastecimiento -->|Actualizado en catálogo| A4
+    Abastecimiento -->|Inviable| SinCotizacion
+    A5 -->|Disponible| A3
+    A3 --> decision{Decisión del cliente}
+    decision -->|Ajustar| Ajustes
+    Ajustes --> A1
+    decision -->|Declinar| FinSinPedido
+    decision -->|Aceptar| A7 --> A8 --> Pendiente
+    Pendiente -->|Importe reportado| A6 --> Ventas
+    Ventas -->|Regularizar| Pendiente
+    Ventas -->|Evidencia sintética verificada| Revalidar[Revalidar A4 y A5]
+    Revalidar -->|Sin bloqueo| Confirmado
+    Revalidar -->|Con bloqueo| Rechazado
+    Ventas -->|Rechazo| Rechazado
+    Pendiente -->|Vencimiento| Rechazado
+    Confirmado --> Resultado[Resultado en sesión local]
+    Rechazado --> Resultado
+```
+
+El catálogo actualizado por un administrador permite retomar abastecimiento. El pedido espera 24 horas desde la aceptación. El vencimiento se aplica al consultar el expediente o enviar un evento. Una cuenta gestora distinta del titular confirma la revisión de una referencia sintética. La comparación A6 por sí sola conserva `no_conciliado`; la confirmación de demostración también revalida compatibilidad y stock y descuenta existencias en la transacción. Los efectos fuera de Veltri, como mensajería, proveedores, comprobantes bancarios y despacho, se representan mediante acciones y resultados locales.
+
+### Matriz BPMN–implementación
+
+| Actividades y decisiones del diagrama | Componente | Prueba | Resultado y alcance |
+|---|---|---|---|
+| Solicitar, recibir, registrar, analizar y seleccionar | A1, A2, `ProcesosComerciales.solicitar` | `test_to_be_limite_pago_vencido_y_rechazo_manual` | Solicitud durable y mínimo de catálogo cuando no hay solución. |
+| Compatibilidad, alternativas y ajustes | A4, generador de sustituciones y evento `ajustar` | `test_to_be_alternativas_ajustes_abastecimiento_y_declinacion` | El conflicto detiene la propuesta y la selección ajustada vuelve a pasar por el grafo. |
+| Stock, revisar abastecimiento, actualizar o notificar indisponibilidad | A5, catálogo por tenant, eventos de Ventas | `test_to_be_alternativas_ajustes_abastecimiento_y_declinacion` | El stock sin actualizar sigue bloqueado. Se prueban resultado inviable y reposición sintética. |
+| Generar, guardar, enviar y esperar. Aceptar, declinar o modificar | A3, expedientes versionados y panel local | `test_to_be_aceptacion_pago_regularizacion_y_autorizacion` y `test_to_be_alternativas_ajustes_abastecimiento_y_declinacion` | La cotización se entrega en el panel de la cuenta. Correo y mensajería externos quedan fuera de la demo. |
+| Registrar pedido pendiente y verificar pago | A7, A8, A6, referencia sintética y revisión por Ventas | `test_to_be_aceptacion_pago_regularizacion_y_autorizacion` | SHA-256 deduplica el borrador. Se verifica la regularización y el rechazo de una validación improcedente. |
+| Contactar, regularizar, autorizar, rechazar, vencer y notificar | Eventos versionados, revalidación A4/A5 y panel local | `test_to_be_aceptacion_pago_regularizacion_y_autorizacion` y `test_to_be_limite_pago_vencido_y_rechazo_manual` | Confirmación, rechazo y vencimiento persistidos. La comprobación no se conecta con medios bancarios externos. |
+
 La especificación normativa de esta fase es la aceptación observable de cada fila.
 El flujo de cambio es definir el requisito y su criterio, diseñar el cambio en el componente
 responsable, dividirlo en tareas de contrato, implementación y pruebas, ejecutar primero las
@@ -264,6 +336,14 @@ Las brechas se registran debajo de la matriz con el alcance que aún falta acred
 | MULTI-OPS | Aislar borradores, historial y HITL | Idempotencia, persistencia y permisos de revisión por empresa | Operaciones | `src/plataforma.py::Operaciones` | `tests/test_plataforma.py::test_pedidos_y_revisiones_privados_y_persistentes` | pytest |
 | MULTI-LOCAL | Arrancar la plataforma protegida | Interfaz disponible y datos comerciales autenticados tras reiniciar | Launcher y carga | `scripts/veltri_local.py::_servir` | `tests/test_despliegue_local.py::test_arranque_multiempresa_predeterminado_sin_catalogo_anonimo` | pytest |
 | MULTI-ECO | Proyectar cuatro escalas | Separa costos compartidos, individuales e incrementales, y calcula retorno en PEN | Economía | `src/economia.py::calcular_multiempresa` | `tests/test_economia.py::test_costos_multiempresa_compartidos_escalonados_y_sensibilidad` | pytest |
+| TOBE-1 | Registrar solicitudes | El requerimiento estructurado mantiene tenant y versión tras reabrir SQLite | Proceso comercial | `src/proceso_comercial.py::ProcesosComerciales.solicitar` | `tests/test_proceso_comercial.py::test_to_be_aceptacion_pago_regularizacion_y_autorizacion` | pytest |
+| TOBE-2 | Validar configuración y abastecer | Una sustitución se revalida y una reposición exige stock confirmado | Grafo A4–A5 | `src/graph/proceso.py::crear_grafo_proceso` | `tests/test_proceso_comercial.py::test_to_be_alternativas_ajustes_abastecimiento_y_declinacion` | pytest |
+| TOBE-3 | Versionar cotizaciones | A3 calcula y guarda la propuesta y el cliente decide el resultado | Cotización local | `src/proceso_comercial.py::ProcesosComerciales.actuar` | `tests/test_proceso_comercial.py::test_to_be_alternativas_ajustes_abastecimiento_y_declinacion` | pytest |
+| TOBE-4 | Conciliar en la simulación | La decisión manual requiere referencia sintética e importe coincidente | Revisión de ventas | `src/proceso_comercial.py::ProcesosComerciales.actuar` | `tests/test_proceso_comercial.py::test_to_be_aceptacion_pago_regularizacion_y_autorizacion` | pytest |
+| TOBE-5 | Entregar el resultado | Rechazos por vencimiento o stock perdido y estado final persisten en el ámbito autorizado | Expediente local | `src/proceso_comercial.py::ProcesosComerciales.listar`, `src/tools/inventario.py::existencias_tras_pedido` | `tests/test_proceso_comercial.py::test_to_be_limite_pago_vencido_y_rechazo_manual`, `tests/test_proceso_comercial.py::test_to_be_stock_perdido_bloquea_autorizacion_y_no_descuenta_otros_sku` | pytest |
+| TOBE-6 | Corregir CP y JSON | Alternativas, mínimo, rangos abiertos y UTF-8 se verifican sin cambiar casos dorados | API y CLI | `src/graph/nodes.py::responder`, `src/tools/consulta_comercial.py::inferir_parametros_consulta`, `src/economia.py::main` | `tests/test_api.py::test_cp3_stock_agotado_sugiere_alternativas`, `tests/test_api.py::test_cp4_presupuesto_insuficiente_no_genera_proforma`, `tests/test_api.py::test_cp7_rangos_abiertos_desde_texto`, `tests/test_economia.py::test_modulo_local_publica_resultados_reutilizables_en_json` | pytest |
+| PORTAL-2 | Separar las sesiones | Orígenes permitidos explícitos, roles comprobados y cookies diferentes | FastAPI y SQLite | `src/api/empresas.py::rutas_empresas`, `src/plataforma.py::Plataforma.registrar_cliente` | `tests/test_proceso_comercial.py::test_portales_sesiones_separadas_comprobante_y_notificacion` | pytest |
+| PORTAL-3 | Coordinar ambos portales | Un comprobante confirmado cambia el expediente y genera un aviso para su titular | Proceso comercial | `src/proceso_comercial.py::ProcesosComerciales.notificaciones` | `tests/test_proceso_comercial.py::test_portales_sesiones_separadas_comprobante_y_notificacion` | pytest |
 
 ### Brechas y discrepancias
 
@@ -272,7 +352,7 @@ Las brechas se registran debajo de la matriz con el alcance que aún falta acred
 | CP-1 / A2–A4 | La expectativa histórica de aprobación técnica contradice el alcance actual. La cotización sintética dentro del presupuesto exige HITL por evidencia de fabricante pendiente. La prueba HTTP verifica ese comportamiento y los datos históricos conservan su expectativa original. |
 | CP-4 / A2 | El mínimo que puede informar la demo procede del catálogo sintético. El mínimo del mercado queda fuera del alcance probado. |
 | CP-6 / A7 | La solicitud histórica menciona despacho. La prueba acredita idempotencia de un borrador, con confirmación explícita y revisión. El despacho queda fuera del alcance. |
-| GRAFO / BPMN TO-BE | El BPMN compone varios dominios en secuencia. El DAG vigente ejecuta como máximo uno por ruta; el TO-BE sigue como propuesta. |
+| GRAFO / BPMN TO-BE | La consulta individual conserva su DAG de un dominio. El expediente comercial secuencia varios dominios por etapas y persiste las esperas en SQLite. |
 | AUT-TIME, REC | Se verifica el límite cooperativo y el registro de contadores. Preempción de código nativo, objetivos de CPU/RAM/disco y benchmarks reproducibles quedan sin acreditar. |
 | RAG, SEC-INPUT, PROMPTS | Se verifica partición por tenant, patrones conocidos y prompts con MockLLM. Autenticación, detección exhaustiva de PII y resistencia comparativa de modelos se mantienen fuera de esta fase. |
 | HITL, LOCAL | La bandeja comercial es en memoria. Los adaptadores externos y el registro de LangSmith se conservan como legado; la operación prevista es local. |
@@ -371,8 +451,8 @@ La aprobación y la identidad de cada revisor quedan pendientes.
 
 **Organización y proceso.** Veltri Tecnologic representa una organización de atención y venta
 de equipos de cómputo en soles. Clientes, personal de ventas, inventario y revisión humana son
-actores del escenario sintético. Los modelos BPMN se gestionan en el informe académico como contexto de proceso. El TO-BE propone una secuencia de dominios que el DAG actual
-no ejecuta como una sola transacción.
+actores del escenario sintético. En aquel cierre, el DAG de consultas individuales ejecutaba
+un dominio por solicitud. El expediente TO-BE implementado después se describe en la sección SDD.
 
 | Elemento | Borrador preparado | Estado |
 |---|---|---|

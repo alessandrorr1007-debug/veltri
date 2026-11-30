@@ -84,6 +84,7 @@ class Plataforma:
         self.ruta = ruta
         self._intentos_login = Lock()
         self._fallos_login: list[float] = []
+        self._altas_cliente: list[float] = []
         self._fichas = {p["categoria"]: p["especificaciones"] for p in Catalogo().listar()}
         self.almacen = almacen
         ruta.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -111,6 +112,15 @@ class Plataforma:
                     datos TEXT NOT NULL, PRIMARY KEY (tenant, tipo, id));
                 CREATE INDEX IF NOT EXISTS historial
                     ON operaciones (tenant, usuario, tipo);
+                CREATE TABLE IF NOT EXISTS procesos_comerciales (
+                    tenant TEXT NOT NULL REFERENCES empresas, id TEXT NOT NULL,
+                    usuario TEXT NOT NULL REFERENCES usuarios, pedido TEXT, datos TEXT NOT NULL,
+                    PRIMARY KEY (tenant, id), UNIQUE (tenant, pedido));
+                CREATE TABLE IF NOT EXISTS eventos_comerciales (
+                    tenant TEXT NOT NULL, proceso TEXT NOT NULL, version INTEGER NOT NULL,
+                    accion TEXT NOT NULL, creado INTEGER NOT NULL, datos TEXT NOT NULL,
+                    PRIMARY KEY (tenant, proceso, version),
+                    FOREIGN KEY (tenant, proceso) REFERENCES procesos_comerciales (tenant, id));
             """)
 
     @contextmanager
@@ -129,21 +139,45 @@ class Plataforma:
     def _clave(clave: str, sal: bytes) -> bytes:
         return hashlib.pbkdf2_hmac("sha256", clave.encode(), sal, 600_000)
 
-    def crear_usuario(self, usuario, clave, *, acceso=None, rol="cliente"):
+    def _datos_usuario(self, usuario, clave, general):
         validar_tenant(usuario)
         if not 12 <= len(clave) <= 128:
             raise ValueError("Longitud de contraseña inválida")
         sal = secrets.token_bytes(16)
-        derivada = self._clave(clave, sal)
+        return usuario, self._clave(clave, sal), sal, general
+
+    def crear_usuario(self, usuario, clave, *, acceso=None, rol="cliente"):
+        datos = self._datos_usuario(usuario, clave, acceso is None)
         with self.db(True) as db:
             if acceso is None and db.execute("SELECT 1 FROM usuarios WHERE general=1").fetchone():
                 raise ValueError("Ya existe administrador general")
             if acceso is not None:
                 self.vigente(db, acceso)
-            db.execute("INSERT INTO usuarios VALUES (?, ?, ?, ?)",
-                       (usuario, derivada, sal, acceso is None))
+            db.execute("INSERT INTO usuarios VALUES (?, ?, ?, ?)", datos)
             if acceso is not None:
                 db.execute("INSERT INTO miembros VALUES (?, ?, ?)", (acceso.tenant, usuario, rol))
+
+    def registrar_cliente(self, usuario, clave):
+        """Alta pública limitada al tenant sintético y al rol cliente."""
+        if not self._intentos_login.acquire(blocking=False):
+            raise BlockingIOError("Registro temporalmente ocupado")
+        try:
+            ahora = time.monotonic()
+            self._altas_cliente = [t for t in self._altas_cliente if ahora - t < 60]
+            if len(self._altas_cliente) >= 12:
+                raise BlockingIOError("Límite temporal de registros")
+            self._altas_cliente.append(ahora)
+            datos = self._datos_usuario(usuario, clave, False)
+            with self.db(True) as db:
+                activa = db.execute(
+                    "SELECT 1 FROM empresas WHERE id='veltri' AND activa=1",
+                ).fetchone()
+                if not activa:
+                    raise PermissionError("La empresa de demostración está inactiva")
+                db.execute("INSERT INTO usuarios VALUES (?, ?, ?, ?)", datos)
+                db.execute("INSERT INTO miembros VALUES ('veltri', ?, 'cliente')", (usuario,))
+        finally:
+            self._intentos_login.release()
 
     def login(self, usuario, clave):
         # El perfil local limita trabajo de derivación concurrente y reintentos fallidos.

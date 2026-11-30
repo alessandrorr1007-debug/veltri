@@ -196,13 +196,15 @@ def _escuchar(puerto: int) -> socket.socket:
     return escucha
 
 
-def proteger_http(app, puerto: int):
+def proteger_http(app, puerto: int, portales: bool = False):
     """Acepta la autoridad local y el origen de la propia interfaz."""
     from starlette.responses import JSONResponse
 
+    from src.api.empresas import PORTALES
     from src.schemas.consulta import ConsultaResponse
 
     autoridades = {f"{host}:{puerto}".encode() for host in (HOST, "localhost")}
+    origenes_portales = {origen.encode() for origen in PORTALES} if portales else set()
 
     async def local(scope, receive, send):
         if scope["type"] != "http":
@@ -212,7 +214,8 @@ def proteger_http(app, puerto: int):
         origenes = [v for k, v in cabeceras if k == b"origin"]
         sitio_ajeno = any(k == b"sec-fetch-site" and v == b"cross-site" for k, v in cabeceras)
         if (len(hosts) == 1 and hosts[0] in autoridades and not sitio_ajeno
-                and (not origenes or origenes == [b"http://" + hosts[0]])):
+                and (not origenes or origenes == [b"http://" + hosts[0]]
+                     or len(origenes) == 1 and origenes[0] in origenes_portales)):
             return await app(scope, receive, send)
         error = ConsultaResponse(
             status="error", intencion="desconocida", hitl_requerido=False,
@@ -226,6 +229,7 @@ def proteger_http(app, puerto: int):
 
 def iniciar(
     datos: Path, puerto: int, demo_legada: bool = False, ia_groq: bool = False,
+    portales: bool = False,
 ) -> None:
     _exigir_python()
     configuracion = None
@@ -235,8 +239,16 @@ def iniciar(
     else:
         os.environ.update(ENTORNO_LOCAL)
         sys.addaudithook(_proteger_red)
+    if portales and (demo_legada or puerto != PUERTO):
+        raise ErrorLocal("Los portales requieren el perfil multiempresa y el puerto 8765.")
     with _exclusivo(datos), _escuchar(puerto) as escucha:
-        _servir(datos, puerto, escucha, demo_legada, configuracion)
+        if portales:
+            from scripts.portales_locales import servir_portales
+
+            with servir_portales(_escuchar, RAIZ / "frontend"):
+                _servir(datos, puerto, escucha, demo_legada, configuracion, portales=True)
+        else:
+            _servir(datos, puerto, escucha, demo_legada, configuracion)
 
 
 def _plataforma(datos: Path):
@@ -250,7 +262,7 @@ def _plataforma(datos: Path):
 
 def _servir(
     datos: Path, puerto: int, escucha: socket.socket, demo_legada: bool,
-    configuracion=None,
+    configuracion=None, *, portales=False,
 ) -> None:
     import uvicorn
 
@@ -279,6 +291,7 @@ def _servir(
         app = crear_app(
             plataforma=plataforma,
             configuracion=configuracion or Configuracion(usar_mock=True),
+            portales=portales,
         )
 
     class ServidorLocal(uvicorn.Server):
@@ -289,6 +302,9 @@ def _servir(
                                     encoding="utf-8")
                 temporal.replace(ruta_estado)
                 print(f"Veltri disponible en http://{HOST}:{puerto}", flush=True)
+                if portales:
+                    print("Portal del cliente: http://localhost:3000", flush=True)
+                    print("Panel del personal: http://localhost:3001", flush=True)
 
         async def on_tick(self, counter):
             if parada.is_file():
@@ -296,7 +312,7 @@ def _servir(
             return await super().on_tick(counter)
 
     servidor = ServidorLocal(uvicorn.Config(
-        proteger_http(app, puerto), host=HOST, port=puerto, loop="asyncio", workers=1,
+        proteger_http(app, puerto, portales), host=HOST, port=puerto, loop="asyncio", workers=1,
         proxy_headers=False, access_log=False, timeout_graceful_shutdown=10,
     ))
     try:
@@ -372,6 +388,7 @@ def main() -> int:
     instalacion.add_argument("--desarrollo", action="store_true")
     arranque = comandos.add_parser("iniciar")
     arranque.add_argument("--puerto", type=_puerto, default=PUERTO)
+    arranque.add_argument("--portales", action="store_true", help="Inicia también ambos frontends")
     arranque.add_argument("--demo-legada", action="store_true",
                           help="Servidor aislado para fixtures históricos")
     arranque.add_argument(
@@ -390,7 +407,7 @@ def main() -> int:
             case "instalar":
                 instalar(args.venv.resolve(), args.desarrollo)
             case "iniciar":
-                iniciar(datos, args.puerto, args.demo_legada, args.ia_groq)
+                iniciar(datos, args.puerto, args.demo_legada, args.ia_groq, args.portales)
             case "administrador":
                 from getpass import getpass
 

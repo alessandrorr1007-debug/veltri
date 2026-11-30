@@ -4,12 +4,15 @@
  */
 
 const Api = {
+  portal: location.port === '3000' ? 'cliente' : location.port === '3001' ? 'personal' : '',
   endpoint: '/consulta',
+  endpointCatalogo: '/catalogo',
 
   async enviarConsulta(payload, signal) {
     try {
-      const response = await fetch(this.endpoint, {
+      const response = await fetch(this.url(this.endpoint), {
         method: 'POST',
+        credentials: 'include',
         signal,
         headers: {
           'Content-Type': 'application/json',
@@ -53,9 +56,15 @@ const Api = {
     })}`;
   },
 
+  url(ruta) {
+    return (this.portal ? 'http://localhost:8765' : '') + ruta;
+  },
+
   async obtenerCatalogo(tenant, signal) {
     try {
-      const response = await fetch('/catalogo', { headers: { 'X-Veltri-Tenant': tenant }, signal });
+      const response = await fetch(this.url(this.endpointCatalogo), {
+        credentials: 'include', headers: { 'X-Veltri-Tenant': tenant }, signal,
+      });
       if (!response.ok) return null;
       return await response.json();
     } catch {

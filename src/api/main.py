@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from src.api.empresas import autorizar, rutas_empresas
+from src.api.empresas import PORTALES, autorizar, rutas_empresas
 from src.config import Configuracion, cargar_configuracion
 from src.graph.workflow import Orquestador
 from src.knowledge.almacen import Almacen
@@ -29,6 +29,7 @@ def crear_app(
     configuracion: Configuracion | None = None,
     almacen: Almacen | None = None,
     plataforma: Plataforma | None = None,
+    portales: bool = False,
 ) -> FastAPI:
     """Fábrica de la aplicación FastAPI sin dependencias externas de CDN ni texto libre."""
     config = configuracion or (
@@ -64,11 +65,19 @@ def crear_app(
     else:
         aplicacion.state.plataforma = plataforma
         aplicacion.include_router(rutas_empresas(plataforma))
+        origenes_portales = set(PORTALES) if portales else set()
+        if origenes_portales:
+            aplicacion.add_middleware(
+                CORSMiddleware, allow_origins=sorted(origenes_portales), allow_credentials=True,
+                allow_methods=["GET", "POST", "PUT", "DELETE"],
+                allow_headers=["Content-Type", "X-Veltri-Tenant"],
+            )
 
         @aplicacion.middleware("http")
         async def proteger_datos(request, call_next):
             origen = request.headers.get("origin")
-            if (origen is not None and origen != f"{request.url.scheme}://{request.headers.get('host')}"
+            propio = f"{request.url.scheme}://{request.headers.get('host')}"
+            if (origen is not None and origen != propio and origen not in origenes_portales
                     or request.headers.get("sec-fetch-site") == "cross-site"):
                 return await http_error_handler(request, StarletteHTTPException(403))
             respuesta = await call_next(request)
@@ -238,6 +247,31 @@ def crear_app(
 
         return resultado.respuesta
 
+    # La consola sin sesión usa un catálogo sintético independiente de las empresas.
+    if plataforma is not None:
+        demo = Orquestador(
+            guiones={}, configuracion=Configuracion(usar_mock=True), catalogo=Catalogo(),
+        )
+        bloqueo_demo = RLock()
+
+        @aplicacion.post("/demo/consulta", response_model=ConsultaResponse)
+        def consulta_demo(peticion: SolicitudAPI) -> ConsultaResponse:
+            solicitud = peticion.a_solicitud_flujo()
+            if solicitud.consulta.tenant_id != "veltri" or (
+                peticion.tenant_id is not None and peticion.tenant_id != "veltri"
+            ):
+                raise HTTPException(403)
+            if peticion.parametros and peticion.parametros.tipo in {
+                "pago", "pedido", "seguimiento",
+            }:
+                raise HTTPException(403)
+            with bloqueo_demo:
+                return ejecutar_consulta(peticion, demo)
+
+        @aplicacion.get("/demo/catalogo")
+        def catalogo_demo() -> dict[str, Any]:
+            return respuesta_catalogo(demo._servicios.catalogo)
+
     @aplicacion.get(
         "/catalogo",
         summary="Listar catálogo de componentes",
@@ -248,6 +282,9 @@ def crear_app(
             catalogo = plataforma.catalogo(autorizar(request).tenant)
         else:
             catalogo = orquestador._servicios.catalogo
+        return respuesta_catalogo(catalogo)
+
+    def respuesta_catalogo(catalogo: Catalogo) -> dict[str, Any]:
         categorias = [
             "gpu",
             "cpu",

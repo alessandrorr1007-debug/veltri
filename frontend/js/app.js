@@ -5,6 +5,20 @@
  */
 
 document.addEventListener('DOMContentLoaded', () => {
+  const esCliente = Api.portal === 'cliente';
+  const esPersonal = Api.portal === 'personal';
+  document.body.dataset.portal = Api.portal;
+  const etiquetasProceso = {
+    alternativas: 'Revisar componentes alternativos',
+    abastecimiento: 'Pendiente de abastecimiento',
+    sin_cotizacion: 'No hay cotización disponible',
+    cotizacion_enviada: 'Cotización disponible',
+    declinada: 'Cotización declinada',
+    pago_pendiente: 'Pago pendiente',
+    revision_pago: 'Pago en revisión por Ventas',
+    confirmado: 'Pedido confirmado en la demostración',
+    rechazado: 'Pedido rechazado',
+  };
   // Estado local de la interfaz cliente
   const state = {
     theme: localStorage.getItem('veltri_theme') || 'light',
@@ -296,13 +310,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Caso stock insuficiente (CP-3)
     if (data.stock && data.stock.faltantes && data.stock.faltantes.length > 0) {
-      const faltante = data.stock.faltantes[0];
+      const faltantes = data.stock.faltantes.map(({ sku }) => {
+        const opciones = (data.alternativas?.[sku] || []).map(escapeHtml).join(', ');
+        return `<p>El SKU <code>${escapeHtml(sku)}</code> no cuenta con unidades inmediatas.</p>
+          ${opciones ? `<p>Alternativas del catálogo: ${opciones}.</p>` : ''}`;
+      }).join('');
       elements.proformaView.innerHTML = `
         <div class="proforma-banner warning">
           ${Icons.alertTriangle(20)}
           <div>
             <strong>Componente sin stock disponible</strong>
-            <p>El SKU <code>${escapeHtml(faltante.sku)}</code> no cuenta con unidades inmediatas.</p>
+            ${faltantes}
           </div>
         </div>
       `;
@@ -317,6 +335,8 @@ document.addEventListener('DOMContentLoaded', () => {
           <div>
             <strong>Presupuesto insuficiente para la configuración solicitada</strong>
             <p>No existe configuración válida en catálogo que cumpla con los requisitos dentro del monto indicado.</p>
+            ${Number.isSafeInteger(data.minimo_catalogo_centimos)
+              ? `<p>Mínimo del catálogo sintético: ${Api.formatearSoles(data.minimo_catalogo_centimos)}.</p>` : ''}
           </div>
         </div>
       `;
@@ -549,6 +569,7 @@ document.addEventListener('DOMContentLoaded', () => {
               <span class="card-cat-badge">${escapeHtml(item.categoria)}</span>
               ${stockBadge}
             </div>
+            <strong>${escapeHtml(item.nombre || item.sku)}</strong>
             <div class="card-sku">${escapeHtml(item.sku)}</div>
             ${specsText ? `<div class="card-specs">${escapeHtml(specsText)}</div>` : ''}
           </div>
@@ -587,6 +608,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Utilidad de sanitización
   function setupEmpresas() {
     const formulario = document.getElementById('sesion-local');
+    const accesoAdministrativo = document.getElementById('acceso-administrativo');
     const selector = document.getElementById('empresa-activa');
     const espacio = document.getElementById('espacio-empresa');
     const gestion = document.getElementById('gestion-empresa');
@@ -598,14 +620,35 @@ document.addEventListener('DOMContentLoaded', () => {
     const proformaOriginal = elements.proformaView.innerHTML;
     let empresas = [];
     let general = false;
+    let modoDemo = false;
+    const salir = document.getElementById('salir-local');
+    const registro = document.getElementById('registro-cliente');
+    const notificaciones = document.getElementById('notificaciones-cliente');
+    let ultimaNotificacion = '';
+    let cargaGestion = 0;
+    if (Api.portal) {
+      const nombre = esCliente ? 'Portal del cliente' : 'Panel del personal';
+      document.title = `${nombre} · Veltri Tecnologic`;
+      document.querySelector('.brand-subtitle').textContent = nombre;
+      accesoAdministrativo.querySelector('summary').textContent = `Ingresar · ${nombre}`;
+      accesoAdministrativo.open = true;
+      registro.hidden = !esCliente;
+      panel.querySelector('summary').textContent = esCliente ? 'Mis solicitudes y pedidos' : 'Dashboard comercial';
+      document.querySelector('.nav-tabs').hidden = true;
+    }
 
     async function api(ruta, method = 'GET', datos, tenant = state.tenant, signal) {
       const cabeceras = { 'Content-Type': 'application/json' };
       if (tenant) cabeceras['X-Veltri-Tenant'] = tenant;
-      const respuesta = await fetch('/plataforma' + ruta, {
-        method, headers: cabeceras, signal, body: datos ? JSON.stringify(datos) : undefined,
+      const respuesta = await fetch(Api.url('/plataforma' + ruta), {
+        method, credentials: 'include', headers: cabeceras, signal,
+        body: datos ? JSON.stringify(datos) : undefined,
       });
-      if (!respuesta.ok) throw new Error(`Operación rechazada (${respuesta.status}).`);
+      if (!respuesta.ok) {
+        const error = new Error(`Operación rechazada (${respuesta.status}).`);
+        error.status = respuesta.status;
+        throw error;
+      }
       return respuesta.json();
     }
 
@@ -632,8 +675,8 @@ document.addEventListener('DOMContentLoaded', () => {
       elements.jsonContent.textContent = '';
       elements.jsonModal.classList.remove('active');
       setLoading(false);
-      document.querySelector('.nav-tabs').hidden = !state.tenant;
-      const vista = state.tenant ? state.activeTab : null;
+      document.querySelector('.nav-tabs').hidden = !state.tenant || esPersonal;
+      const vista = state.tenant && !esPersonal ? state.activeTab : null;
       elements.views.forEach((seccion) => {
         seccion.classList.toggle('active', seccion.id === `view-${vista}`);
       });
@@ -657,6 +700,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (state.activeTab === 'catalogo') cargarYRenderizarCatalogo();
       }
       if (panel.open) cargarGestion();
+      ultimaNotificacion = '';
+      notificaciones.hidden = !esCliente || !state.tenant;
+      if (esCliente && state.tenant) cargarNotificaciones();
     }
 
     async function cargarEmpresas(id, signal) {
@@ -664,14 +710,20 @@ document.addEventListener('DOMContentLoaded', () => {
       if (signal?.aborted) return;
       empresas = datos.empresas;
       general = datos.general;
+      modoDemo = false;
+      Api.endpoint = '/consulta';
+      Api.endpointCatalogo = '/catalogo';
       selector.replaceChildren(new Option('Selecciona', ''));
       empresas.forEach(({id, nombre, activa}) => {
         selector.add(new Option(activa ? nombre : `${nombre} (inactiva)`, id));
       });
       selector.disabled = !empresas.length;
       selector.value = id ?? empresas.find((empresa) => empresa.activa)?.id ?? '';
-      formulario.hidden = true;
+      accesoAdministrativo.hidden = true;
+      salir.hidden = false;
+      panel.hidden = false;
       espacio.hidden = false;
+      if (esPersonal) panel.open = true;
       cambiarEmpresa(selector.value);
     }
 
@@ -689,7 +741,23 @@ document.addEventListener('DOMContentLoaded', () => {
         mensaje.textContent = error.message;
       }
     });
-    document.getElementById('salir-local').addEventListener('click', async () => {
+    registro.addEventListener('click', async () => {
+      if (!formulario.reportValidity()) return;
+      const credenciales = Object.fromEntries(new FormData(formulario));
+      registro.disabled = true;
+      try {
+        await api('/registro', 'POST', credenciales);
+        await api('/sesion', 'POST', credenciales);
+        formulario.reset();
+        mensaje.textContent = '';
+        await cargarEmpresas();
+      } catch (error) {
+        mensaje.textContent = error.status === 409 ? 'El usuario ya está registrado.' : error.message;
+      } finally {
+        registro.disabled = false;
+      }
+    });
+    salir.addEventListener('click', async () => {
       try {
         await api('/sesion', 'DELETE');
         cambiarEmpresa('');
@@ -699,7 +767,38 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
 
+    async function cargarNotificaciones() {
+      if (!state.tenant || document.hidden) return;
+      const { signal } = state.peticiones;
+      try {
+        const datos = await api('/notificaciones', 'GET', undefined, state.tenant, signal);
+        if (signal.aborted) return;
+        const nuevas = datos.notificaciones;
+        const marca = nuevas.map(n => `${n.proceso}:${n.version}`).join(',');
+        if (marca === ultimaNotificacion && nuevas.length) return;
+        ultimaNotificacion = marca;
+        document.getElementById('estado-notificaciones').textContent = nuevas.length
+          ? `${nuevas.length} actualizaciones recientes` : 'Todavía no hay notificaciones.';
+        document.getElementById('lista-notificaciones').replaceChildren(...nuevas.map(n => {
+          const item = document.createElement('li');
+          item.textContent = `${n.proceso.slice(0, 8)} · ${etiquetasProceso[n.estado]} · ${new Date(n.fecha * 1000).toLocaleString()}`;
+          return item;
+        }));
+      } catch {
+        if (!signal.aborted) {
+          document.getElementById('estado-notificaciones').textContent = 'No se pudieron cargar las notificaciones.';
+        }
+      }
+    }
+    if (esCliente) {
+      setInterval(cargarNotificaciones, 10000);
+      notificaciones.addEventListener('toggle', () => {
+        if (notificaciones.open) cargarNotificaciones();
+      });
+    }
+
     async function cargarGestion() {
+      const carga = ++cargaGestion;
       const { signal } = state.peticiones;
       const empresa = empresas.find((item) => item.id === selector.value);
       const tenant = state.tenant;
@@ -707,8 +806,8 @@ document.addEventListener('DOMContentLoaded', () => {
       gestion.replaceChildren();
       if (general) editorEmpresa(null, 'Registrar empresa');
       if (puedeGestionar && empresa) editorEmpresa(empresa, 'Configurar empresa');
-      if (!tenant) return;
-      editor('Registrar borrador de prueba', [
+      if (!tenant || modoDemo) return;
+      if (!Api.portal) editor('Registrar borrador de prueba', [
         ['sku', 'SKU del catálogo', 'text'], ['cantidad', 'Cantidad', 'number', 1],
       ], async ({sku, cantidad}) => {
         if (!Number.isSafeInteger(Number(cantidad)) || Number(cantidad) < 1) {
@@ -727,21 +826,24 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!signal.aborted) cargarGestion();
       });
       try {
-        const [historial, catalogo, miembros] = await Promise.all([
+        const [historial, catalogo, miembros, procesos] = await Promise.all([
           api('/historial', 'GET', undefined, tenant, signal),
           puedeGestionar ? Api.obtenerCatalogo(tenant, signal) : null,
           puedeGestionar ? api('/miembros', 'GET', undefined, tenant, signal) : null,
+          api('/procesos', 'GET', undefined, tenant, signal),
         ]);
-        if (signal.aborted) return;
+        if (signal.aborted || carga !== cargaGestion) return;
+        mostrarProcesos(procesos.procesos, tenant, signal, puedeGestionar);
         if (catalogo) editorProductos(Object.values(catalogo.categorias).flat());
         if (miembros) editorMiembros(miembros);
         mostrarHistorial(historial, empresa.rol);
+        if (esCliente) cargarNotificaciones();
       } catch (error) {
         if (!signal.aborted) gestion.append(error.message);
       }
     }
 
-    function editor(nombre, campos, enviar) {
+    function editor(nombre, campos, enviar, destino = gestion) {
       const form = document.createElement('form');
       const detalle = document.createElement('details');
       const titulo = document.createElement('summary');
@@ -782,8 +884,204 @@ document.addEventListener('DOMContentLoaded', () => {
           guardar.disabled = false;
         }
       });
-      gestion.append(detalle);
+      destino.append(detalle);
       return controles;
+    }
+
+    function mostrarProcesos(procesos, tenant, signal, ventas) {
+      const panel = document.createElement('section');
+      panel.className = 'procesos-comerciales';
+      const titulo = document.createElement('h3');
+      titulo.textContent = esPersonal ? 'Expedientes comerciales' : 'Solicitudes, cotizaciones y pedidos';
+      const actualizar = document.createElement('button');
+      actualizar.type = 'button';
+      actualizar.className = 'btn-secondary';
+      actualizar.textContent = 'Actualizar solicitudes';
+      actualizar.addEventListener('click', cargarGestion);
+      panel.append(titulo, actualizar);
+      if (esPersonal) gestion.prepend(panel);
+      else gestion.append(panel);
+
+      const presupuesto = (nombre, registrar, destino) => {
+        const controles = editor(nombre, [
+          ['minimo', 'Mínimo en soles', 'number', 0],
+          ['maximo', 'Máximo en soles (opcional)', 'number', ''],
+          ['seleccion', 'Selección por SKU y cantidad (JSON opcional)', 'textarea', ''],
+          ['solo_rtx', 'Solo RTX', 'checkbox', false],
+        ], async ({ minimo, maximo, seleccion, solo_rtx }) => {
+          const convertir = soles => Math.round(Number(soles) * 100);
+          const rango = {minimo_centimos: convertir(minimo), solo_rtx: Boolean(solo_rtx)};
+          if (maximo) rango.maximo_centimos = convertir(maximo);
+          let productos = null;
+          if (seleccion.trim()) {
+            try { productos = JSON.parse(seleccion); }
+            catch { throw new Error('Escribe la selección como un objeto JSON de SKU y cantidad.'); }
+          }
+          await registrar({rango, seleccion: productos});
+          if (!signal.aborted) cargarGestion();
+        }, destino);
+        controles.maximo.required = false;
+        controles.seleccion.required = false;
+        for (const input of [controles.minimo, controles.maximo]) {
+          input.min = '0';
+          input.step = '0.01';
+        }
+      };
+      if (!esPersonal) presupuesto('Solicitar cotización', datos =>
+        api('/procesos', 'POST', datos, tenant, signal), panel);
+      if (!procesos.length) {
+        const vacio = document.createElement('p');
+        vacio.textContent = 'Aún no hay solicitudes para mostrar.';
+        panel.append(vacio);
+      }
+
+      if (esPersonal) {
+        const resumen = document.createElement('dl');
+        resumen.className = 'resumen-comercial';
+        for (const [etiqueta, estados] of [
+          ['Cotizaciones disponibles', ['cotizacion_enviada']],
+          ['Por abastecer', ['abastecimiento']],
+          ['Pagos pendientes', ['pago_pendiente', 'revision_pago']],
+          ['Pedidos confirmados', ['confirmado']],
+        ]) {
+          const grupo = document.createElement('div');
+          const indicador = document.createElement('dt');
+          indicador.textContent = etiqueta;
+          const cantidad = document.createElement('dd');
+          cantidad.textContent = procesos.filter(p => estados.includes(p.proceso.estado)).length;
+          grupo.append(indicador, cantidad);
+          resumen.append(grupo);
+        }
+        panel.insertBefore(resumen, actualizar);
+        const etiqueta = document.createElement('label');
+        etiqueta.textContent = 'Filtrar por estado ';
+        const filtro = document.createElement('select');
+        filtro.add(new Option('Todos los estados', ''));
+        for (const [estado, nombre] of Object.entries(etiquetasProceso)) {
+          filtro.add(new Option(nombre, estado));
+        }
+        filtro.addEventListener('change', () => {
+          panel.querySelectorAll('article[data-estado]').forEach(article => {
+            article.hidden = Boolean(filtro.value && article.dataset.estado !== filtro.value);
+          });
+        });
+        etiqueta.append(filtro);
+        panel.append(etiqueta);
+      }
+      for (const {proceso, propia} of procesos) {
+        const item = document.createElement('article');
+        item.dataset.estado = proceso.estado;
+        const subtitulo = document.createElement('h4');
+        subtitulo.textContent = etiquetasProceso[proceso.estado];
+        const meta = document.createElement('p');
+        meta.textContent = `Solicitud ${proceso.id.slice(0, 8)} · Versión ${proceso.version}`;
+        item.append(subtitulo, meta);
+        if (proceso.cotizacion) {
+          const total = document.createElement('p');
+          total.textContent = `Cotización sintética · ${Api.formatearSoles(proceso.cotizacion.total_centimos)}`;
+          const lineas = document.createElement('ul');
+          for (const linea of proceso.cotizacion.lineas) {
+            const fila = document.createElement('li');
+            fila.textContent = `${linea.sku} × ${linea.cantidad} · ${Api.formatearSoles(linea.subtotal_centimos)}`;
+            lineas.append(fila);
+          }
+          item.append(total, lineas);
+        }
+        if (proceso.minimo_catalogo_centimos !== null || Object.keys(proceso.alternativas).length) {
+          const opciones = document.createElement('p');
+          opciones.textContent = proceso.minimo_catalogo_centimos !== null
+            ? `Mínimo del catálogo: ${Api.formatearSoles(proceso.minimo_catalogo_centimos)}`
+            : Object.entries(proceso.alternativas).map(([sku, lista]) =>
+              `${sku}: ${lista.join(', ') || 'sin alternativas disponibles'}`).join(' · ');
+          item.append(opciones);
+        }
+        if (proceso.vence_pago && ['pago_pendiente', 'revision_pago'].includes(proceso.estado)) {
+          const plazo = document.createElement('p');
+          plazo.textContent = `Vencimiento del pago: ${new Date(proceso.vence_pago * 1000).toLocaleString()}`;
+          item.append(plazo);
+        }
+        if (proceso.pago && proceso.pagado_centimos !== null) {
+          const pago = document.createElement('p');
+          pago.textContent = `Pago declarado: ${Api.formatearSoles(proceso.pagado_centimos)} · Diferencia: ${Api.formatearSoles(proceso.pago.diferencia_centimos)}`;
+          item.append(pago);
+        }
+        if (proceso.comprobante) {
+          const recibo = document.createElement('p');
+          recibo.textContent = `Comprobante sintético · ${proceso.comprobante}`;
+          item.append(recibo);
+        }
+        if (proceso.motivos.length) {
+          const motivos = document.createElement('p');
+          motivos.textContent = proceso.motivos.map(motivo => motivo.replaceAll('_', ' ')).join(' · ');
+          item.append(motivos);
+        }
+        const estado = document.createElement('p');
+        estado.setAttribute('role', 'status');
+        const enviar = (accion, datos = {}) => api(
+          `/procesos/${proceso.id}/eventos`, 'POST',
+          {accion, version: proceso.version, ...datos}, tenant, signal,
+        );
+        const boton = (etiqueta, accion) => {
+          const control = document.createElement('button');
+          control.type = 'button';
+          control.className = 'btn-secondary';
+          control.textContent = etiqueta;
+          control.addEventListener('click', async () => {
+            control.disabled = true;
+            try {
+              await enviar(accion);
+              if (!signal.aborted) cargarGestion();
+            } catch (error) {
+              if (!signal.aborted) estado.textContent = error.message;
+            } finally {
+              control.disabled = false;
+            }
+          });
+          item.append(control);
+        };
+        if (propia && ['alternativas', 'abastecimiento', 'sin_cotizacion', 'cotizacion_enviada']
+          .includes(proceso.estado)) {
+          if (proceso.estado === 'cotizacion_enviada') boton('Aceptar cotización', 'aceptar');
+          boton('Declinar cotización', 'declinar');
+          presupuesto('Solicitar ajustes', requerimiento => enviar('ajustar', {requerimiento}), item);
+        }
+        if (ventas && proceso.estado === 'abastecimiento') {
+          boton('Comprobar stock actualizado', 'abastecer');
+          boton('Marcar abastecimiento inviable', 'sin_abastecimiento');
+        }
+        if (propia && proceso.estado === 'pago_pendiente') {
+          const camposPago = [
+            ['soles', 'Importe pagado en soles', 'number', ''],
+          ];
+          if (esCliente) camposPago.push(['comprobante', 'Referencia sintética (DEMO-LETRAS)', 'text', '']);
+          const pago = editor('Reportar pago sintético', camposPago, async ({soles, comprobante}) => {
+            await enviar('reportar_pago', {
+              pagado_centimos: Math.round(Number(soles) * 100), ...(comprobante && {comprobante}),
+            });
+            if (!signal.aborted) cargarGestion();
+          }, item);
+          pago.soles.min = '0';
+          pago.soles.step = '0.01';
+          if (pago.comprobante) pago.comprobante.pattern = 'DEMO-[A-Z]{4,16}';
+        }
+        if (ventas && ['pago_pendiente', 'revision_pago'].includes(proceso.estado)) {
+          boton('Rechazar pedido', 'rechazar');
+        }
+        if (ventas && proceso.estado === 'revision_pago') {
+          boton('Solicitar regularización', 'observar_pago');
+          if (!propia && proceso.pago?.montos_coinciden) {
+            const referencia = editor('Validar evidencia sintética y autorizar', [
+              ['referencia_pago', 'Referencia sintética (formato DEMO-LETRAS)', 'text', ''],
+            ], async datos => {
+              await enviar('validar_pago_demo', datos);
+              if (!signal.aborted) cargarGestion();
+            }, item);
+            referencia.referencia_pago.pattern = 'DEMO-[A-Z]{4,16}';
+          }
+        }
+        item.append(estado);
+        panel.append(item);
+      }
     }
 
     function editorEmpresa(empresa, titulo) {
@@ -894,11 +1192,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function mostrarHistorial({historial, estadisticas}, rol) {
       const encabezado = document.createElement('h3');
-      encabezado.textContent = 'Operaciones de la empresa';
+      encabezado.textContent = esCliente ? 'Mi historial' : 'Operaciones de la empresa';
       const totales = document.createElement('p');
       totales.textContent = Object.entries(estadisticas).map(([tipo, total]) => `${tipo}: ${total}`).join(' · ')
         || 'Todavía no hay operaciones.';
       const lista = document.createElement('ul');
+      const revisiones = document.createElement('ul');
       historial.forEach(({tipo, id, datos}) => {
         const fila = document.createElement('li');
         fila.textContent = [
@@ -927,12 +1226,42 @@ document.addEventListener('DOMContentLoaded', () => {
             fila.append(boton);
           });
         }
-        lista.append(fila);
+        if (esPersonal && tipo === 'revision') revisiones.append(fila);
+        else lista.append(fila);
       });
       gestion.append(encabezado, totales, lista);
+      if (esPersonal) {
+        const bandeja = document.createElement('h3');
+        bandeja.textContent = 'Bandeja de revisión humana';
+        const vacio = document.createElement('p');
+        vacio.textContent = 'Todavía no hay revisiones registradas.';
+        gestion.append(bandeja, revisiones.childElementCount ? revisiones : vacio);
+      }
     }
 
-    cargarEmpresas().catch(() => { document.querySelector('.nav-tabs').hidden = true; });
+    cargarEmpresas().catch((error) => {
+      if (Api.portal && error.status === 401) return;
+      if (![401, 404, 405].includes(error.status)) {
+        accesoAdministrativo.open = true;
+        mensaje.textContent = error.message;
+        return;
+      }
+      modoDemo = true;
+      const legado = error.status !== 401;
+      if (legado) accesoAdministrativo.hidden = true;
+      Api.endpoint = legado ? '/consulta' : '/demo/consulta';
+      Api.endpointCatalogo = legado ? '/catalogo' : '/demo/catalogo';
+      empresas = [{
+        id: 'veltri', activa: true, nombre: 'Veltri Tecnologic', logo: 'VT',
+        descripcion: 'Catálogo de demostración con datos sintéticos', servicios: [],
+      }];
+      selector.replaceChildren(new Option('Veltri Tecnologic', 'veltri'));
+      selector.disabled = true;
+      salir.hidden = true;
+      panel.hidden = true;
+      espacio.hidden = false;
+      cambiarEmpresa('veltri');
+    });
   }
 
   function escapeHtml(str) {
