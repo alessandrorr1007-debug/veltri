@@ -22,6 +22,9 @@ from src.knowledge.vectorizacion import (
     vector,
 )
 
+# Los corpus pequeños deben poder reabrirse aun si Chroma expulsa el índice de su caché.
+_UMBRAL_PERSISTENCIA_HNSW = 1
+
 
 class Almacen:
     """Cada tenant tiene colección y bloqueo propios; sin tenant global por defecto."""
@@ -50,10 +53,15 @@ class Almacen:
             coleccion = self._cliente.create_collection(
                 name=nombre, embedding_function=None,
                 metadata={"tenant": tenant, "vector": VERSION_VECTOR, "activo": "vacio"},
-                configuration={"hnsw": {"space": "cosine"}})
+                configuration={"hnsw": {"space": "cosine",
+                                        "sync_threshold": _UMBRAL_PERSISTENCIA_HNSW}})
         if (coleccion.metadata.get("tenant") != tenant
                 or coleccion.metadata.get("vector") != VERSION_VECTOR):
             raise ValueError("Colección incompatible con el tenant o vectorización")
+        if coleccion.configuration["hnsw"]["sync_threshold"] != _UMBRAL_PERSISTENCIA_HNSW:
+            # Antes de la primera operación de datos, el backfill podrá persistir el
+            # registro pendiente de una colección creada con el umbral anterior.
+            coleccion.modify(configuration={"hnsw": {"sync_threshold": _UMBRAL_PERSISTENCIA_HNSW}})
         return coleccion
 
     def reemplazar(self, tenant: str, fragmentos: list[Fragmento]) -> dict[str, Any]:

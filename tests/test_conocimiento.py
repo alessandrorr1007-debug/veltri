@@ -115,6 +115,14 @@ def test_dos_tenants_no_comparten_datos_ni_cache(almacen):
     assert otro.contar("tenant_alpha") == 1
 
 
+def test_corpus_minimo_persiste_segmento_hnsw(tmp_path):
+    almacen = Almacen(tmp_path)
+    texto = fragmento("checkpoint de políticas sintéticas")
+    almacen.reemplazar("tenant_checkpoint", [texto])
+    assert len(list(tmp_path.glob("*/index_metadata.pickle"))) == 1
+    assert almacen.buscar("tenant_checkpoint", "checkpoint")[0]["texto"] == texto.texto
+
+
 def test_reingesta_idempotente_y_elimina_obsoletos(almacen):
     primero = fragmento("versionantigua de políticas")
     otro = replace(fragmento("segundodocumento"), id="politica:otro",
