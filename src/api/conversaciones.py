@@ -43,6 +43,10 @@ def rutas_conversaciones(plataforma, config, consulta_local):
     def recuperar_chat(memoria: Memoria) -> VistaConversacion:
         return memoria.recuperar_o_crear()
 
+    @router.post("/reiniciar", status_code=201)
+    def reiniciar_chat(memoria: Memoria) -> VistaConversacion:
+        return memoria.recuperar_o_crear(reiniciar=True)
+
     @router.get("/{id_conversacion}")
     def obtener(id_conversacion: IdProceso, memoria: Memoria) -> VistaConversacion:
         return cargar(id_conversacion, memoria)[0]

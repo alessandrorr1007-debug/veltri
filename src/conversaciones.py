@@ -38,9 +38,15 @@ class Conversaciones:
                 )
             ]
 
-    def recuperar_o_crear(self):
+    def recuperar_o_crear(self, *, reiniciar=False):
         with self.plataforma.db(True) as db:
             self._validar(db)
+            if reiniciar:
+                # Solo se descarta la memoria de esta sesión y empresa.
+                db.execute(
+                    "DELETE FROM conversaciones WHERE tenant=? AND sesion=?",
+                    self.ambito,
+                )
             fila = db.execute(
                 "SELECT id, titulo, actualizado, estado FROM conversaciones "
                 "WHERE tenant=? AND sesion=? ORDER BY rowid DESC LIMIT 1",

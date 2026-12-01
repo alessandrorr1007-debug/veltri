@@ -437,6 +437,58 @@ def test_conversacion_recupera_contexto_sqlite_y_aisla_sesiones(entorno, monkeyp
     assert "CPU-AMD-5600" in faltante.alternativas["CPU-AMD-5500"]
 
 
+def test_recarga_reinicia_chat_sin_borrar_cotizaciones_ni_otras_sesiones(entorno):
+    plataforma, *_ = entorno
+    app = crear_app(plataforma=plataforma, portales=True, demo_portales=True)
+    cliente = {**TENANT, "Origin": "http://localhost:3000"}
+    andina = {**cliente, "X-Veltri-Tenant": "andina"}
+    personal = {**TENANT, "Origin": "http://localhost:3001"}
+    ruta = "/plataforma/conversaciones"
+
+    def abrir():
+        navegador = TestClient(app, base_url="http://localhost:8765", headers=cliente,
+                               client=("127.0.0.1", 12345))
+        assert navegador.post("/plataforma/sesion-demo").status_code == 200
+        return navegador
+
+    navegador = abrir()
+    otro = abrir()
+    original = navegador.post(f"{ruta}/reiniciar")
+    assert original.status_code == 201
+    chat = f"{ruta}/{original.json()['id']}"
+    assert navegador.post(f"{chat}/turnos", json={
+        "mensaje": "Tengo un presupuesto de S/ 5000 para una PC",
+    }).status_code == 200
+    assert navegador.get(chat).json()["memoria"]["preferencias"]["maximo_centimos"] == 500000
+    assert navegador.post(f"{chat}/turnos", json={
+        "mensaje": "La necesito para programacion",
+    }).status_code == 200
+    assert len(navegador.get(chat).json()["memoria"]["historial"]) == 2
+
+    # Un expediente comercial es independiente de la memoria del chat.
+    cotizacion = navegador.post(RUTA, json={"seleccion": SELECCION})
+    assert cotizacion.status_code == 201
+    id_proceso = cotizacion.json()["proceso"]["id"]
+    id_andina = navegador.post(f"{ruta}/activa", headers=andina).json()["id"]
+    id_otro = otro.post(f"{ruta}/activa").json()["id"]
+
+    recarga = navegador.post(f"{ruta}/reiniciar")
+    assert recarga.status_code == 201
+    nueva = recarga.json()
+    assert nueva["id"] != original.json()["id"]
+    assert nueva["memoria"]["historial"] == []
+    assert nueva["memoria"]["preferencias"]["maximo_centimos"] is None
+    assert nueva["memoria"]["propuesta"] is None
+    assert nueva["memoria"]["cotizacion"] is None
+    assert navegador.get(chat).status_code == 404
+    assert navegador.get(f"{ruta}/{id_andina}", headers=andina).status_code == 200
+    assert otro.get(f"{ruta}/{id_otro}").status_code == 200
+    assert navegador.post(f"{ruta}/reiniciar", headers=personal).status_code == 403
+    assert id_proceso in {
+        fila["proceso"]["id"] for fila in navegador.get(RUTA).json()["procesos"]
+    }
+
+
 def test_orientacion_local_con_erratas_y_equipo_recordado(entorno, monkeypatch):
     plataforma, *_ = entorno
     config = Configuracion(proveedor="groq").model_copy(update={"usar_mock": False})

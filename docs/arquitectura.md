@@ -217,7 +217,7 @@ puede actuar sobre expedientes de sus empresas y el cliente solo sobre los propi
 |---|---|
 | PORTAL-1 | El lanzador reserva los tres puertos antes de servir y los libera al detener. |
 | PORTAL-2 | El backend acepta los dos orígenes locales exactos y rechaza orígenes y cruces de rol ajenos; inicia sesiones sintéticas sin credenciales únicamente en modo local explícito. |
-| PORTAL-MEM | Continuar la conversación | Historial y preferencias sobreviven al reinicio con la misma sesión y empresa. Otro tenant o sesión no accede. | FastAPI, LangGraph y SQLite | `src/graph/conversacion.py::conversar`, `src/conversaciones.py::Conversaciones` | `tests/test_proceso_comercial.py::test_conversacion_recupera_contexto_sqlite_y_aisla_sesiones` | pytest |
+| PORTAL-MEM | Continuar la conversación | Memoria entre turnos y reinicios del backend mientras el chat siga abierto; al cargar o recargar el portal se inicia un chat vacío para la sesión y empresa activa. Otro tenant o sesión no accede. | FastAPI, LangGraph y SQLite | `src/graph/conversacion.py::conversar`, `src/conversaciones.py::Conversaciones` | `tests/test_proceso_comercial.py::test_conversacion_recupera_contexto_sqlite_y_aisla_sesiones` | pytest |
 | PORTAL-3 | Una cotización creada por el cliente aparece en el panel del personal. La verificación humana actualiza el seguimiento y las notificaciones del cliente. |
 
 La implementación se divide en arranque local, sesiones y registro, integración de vistas
@@ -961,9 +961,7 @@ propuesta y JSON al cambiar de empresa. Una operación ya concluida puede perman
 historial de la empresa de origen.
 
 Las revisiones de catálogo y políticas se sincronizan con Chroma antes de la siguiente consulta.
-El portal del cliente abre automáticamente un chat por sesión y empresa.
-SQLite reutiliza la conversación existente y conserva las preferencias y la propuesta
-junto con los 100 turnos más recientes.
+El portal del cliente inicia automáticamente un chat vacío al cargar, recargar o cambiar de empresa mediante POST /plataforma/conversaciones/reiniciar. La operación elimina solo las conversaciones de la sesión y tenant activos; no modifica expedientes, pagos, cotizaciones ni otros tenants o sesiones. SQLite conserva preferencias, propuesta y hasta 100 turnos durante la conversación abierta, incluso si se reinicia el backend. El endpoint /activa conserva su semántica de recuperación para clientes de API. La regresión test_recarga_reinicia_chat_sin_borrar_cotizaciones_ni_otras_sesiones verifica el reinicio y el aislamiento.
 FastAPI valida el acceso y filtra la entrada antes de ejecutar el grafo LangGraph.
 El grafo actualiza preferencias tipadas, consulta el catálogo autorizado y devuelve
 `ConsultaResponse`. SQLite guarda el estado final y el historial con control de versión.

@@ -221,11 +221,11 @@ document.addEventListener('DOMContentLoaded', () => {
     return respuesta.status === 204 ? null : respuesta.json();
   }
 
-  async function recuperarChat() {
+  async function iniciarChat() {
     const revision = ++state.revisionChat;
     setLoading(true);
     try {
-      const datos = await apiConversacion('/activa', 'POST');
+      const datos = await apiConversacion('/reiniciar', 'POST');
       if (revision !== state.revisionChat) return null;
       state.conversacion = datos.id;
       state.contextoComercial = null;
@@ -235,7 +235,7 @@ document.addEventListener('DOMContentLoaded', () => {
         agregarMensajeChat('user', turno.cliente);
         agregarMensajeChat('bot', turno.asistente);
       }
-      if (!historial.length) agregarMensajeChat('bot', 'Cuéntame para qué necesitas la PC y qué presupuesto tienes.');
+      if (!historial.length) agregarMensajeChat('bot', '¡Hola! ¿En qué puedo ayudarte? Podemos armar una PC, buscar componentes compatibles o mejorar tu equipo actual.');
       const respuesta = ultima_respuesta?.minimo_catalogo_centimos != null
         ? ultima_respuesta : propuesta;
       if (respuesta) mostrarResumen(respuesta, state.tenant, state.peticiones.signal);
@@ -258,7 +258,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if (esCliente && !state.conversacion) {
         try {
-          if (!await recuperarChat()) return;
+          if (!await iniciarChat()) return;
         } catch (error) {
           if (error.name !== 'AbortError') agregarMensajeChat('bot', error.message);
           return;
@@ -919,7 +919,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!portal) notificaciones.hidden = true;
       if (esCliente && state.tenant) {
         cargarNotificaciones();
-        recuperarChat().catch(error => {
+        iniciarChat().catch(error => {
           if (error.name !== 'AbortError') agregarMensajeChat('bot', error.message);
         });
       }
