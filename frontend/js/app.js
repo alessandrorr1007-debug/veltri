@@ -40,6 +40,8 @@ document.addEventListener('DOMContentLoaded', () => {
     peticiones: new AbortController(),
     lastResponse: null,
     contextoComercial: null,
+    conversacion: null,
+    revisionChat: 0,
     catalogo: null,
     catFiltro: 'todas',
     catalogoQuery: '',
@@ -73,6 +75,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Setup de eventos
   setupThemeToggle();
   setupNavigation();
+  const proformaOriginal = elements.proformaView.innerHTML;
   setupChat();
   setupCatalogo();
   setupModals();
@@ -205,15 +208,62 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   // Chat Interactivo
   // =========================================================================
-  function setupChat() {
-    if (esCliente) {
-      elements.chatInput.setAttribute('aria-describedby', 'aviso-chat');
+  const rutaConversaciones = '/plataforma/conversaciones';
+
+  async function apiConversacion(sufijo = '', method = 'GET') {
+    const respuesta = await fetch(Api.url(rutaConversaciones + sufijo), {
+      method, credentials: 'include', signal: state.peticiones.signal,
+      headers: {'X-Veltri-Tenant': state.tenant},
+    });
+    if (!respuesta.ok) throw new Error(respuesta.status === 409
+      ? 'El chat cambió en otra pestaña. Vuelve a cargar el portal.'
+      : 'No se pudo acceder a la conversación.');
+    return respuesta.status === 204 ? null : respuesta.json();
+  }
+
+  async function recuperarChat() {
+    const revision = ++state.revisionChat;
+    setLoading(true);
+    try {
+      const datos = await apiConversacion('/activa', 'POST');
+      if (revision !== state.revisionChat) return null;
+      state.conversacion = datos.id;
+      state.contextoComercial = null;
+      elements.chatMessages.replaceChildren();
+      const {historial, ultima_respuesta, propuesta, preferencias} = datos.memoria;
+      for (const turno of historial) {
+        agregarMensajeChat('user', turno.cliente);
+        agregarMensajeChat('bot', turno.asistente);
+      }
+      if (!historial.length) agregarMensajeChat('bot', 'Cuéntame para qué necesitas la PC y qué presupuesto tienes.');
+      const respuesta = ultima_respuesta?.minimo_catalogo_centimos != null
+        ? ultima_respuesta : propuesta;
+      if (respuesta) mostrarResumen(respuesta, state.tenant, state.peticiones.signal);
+      else elements.proformaView.innerHTML = proformaOriginal;
+      if (preferencias.etapa === 'cotizacion') {
+        elements.proformaView.querySelector('.continuar-cotizacion')?.remove();
+      }
+      return datos.id;
+    } finally {
+      if (revision === state.revisionChat) setLoading(false);
     }
+  }
+
+  function setupChat() {
+    if (esCliente) elements.chatInput.setAttribute('aria-describedby', 'aviso-chat');
     elements.chatForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const texto = elements.chatInput.value.trim();
       if (!texto || !state.tenant || elements.btnSend.disabled) return;
 
+      if (esCliente && !state.conversacion) {
+        try {
+          if (!await recuperarChat()) return;
+        } catch (error) {
+          if (error.name !== 'AbortError') agregarMensajeChat('bot', error.message);
+          return;
+        }
+      }
       elements.chatInput.value = '';
       agregarMensajeChat('user', texto);
 
@@ -256,8 +306,13 @@ document.addEventListener('DOMContentLoaded', () => {
   async function procesarPeticion(payload) {
     const signal = state.peticiones.signal;
     setLoading(true);
-    const respuesta = await Api.enviarConsulta(payload, signal);
-    if (signal.aborted) return;
+    const revision = state.revisionChat;
+    const ruta = esCliente && state.conversacion
+      ? `${rutaConversaciones}/${state.conversacion}/turnos` : undefined;
+    const respuesta = await Api.enviarConsulta(
+      ruta ? {mensaje: payload.mensaje} : payload, signal, ruta, payload.tenant_id
+    );
+    if (signal.aborted || revision !== state.revisionChat) return;
     setLoading(false);
     state.lastResponse = respuesta.data;
     const datos = respuesta.data;
@@ -275,6 +330,14 @@ document.addEventListener('DOMContentLoaded', () => {
     agregarMensajeChat('bot', datos.mensaje, datos);
 
     // Actualizar proforma
+    mostrarResumen(datos, payload.tenant_id, signal);
+    return datos;
+  }
+
+  function mostrarResumen(datos, tenant, signal) {
+    if (esCliente && !datos.cotizacion && datos.intencion === 'informacion'
+        && datos.status === 'completado'
+        && elements.proformaView.querySelector('.continuar-cotizacion')) return;
     renderProforma(datos);
     if (esCliente && datos.cotizacion && datos.rango_propuesto && !datos.cotizacion.sobre_presupuesto) {
       const boton = document.createElement('button');
@@ -289,7 +352,8 @@ document.addEventListener('DOMContentLoaded', () => {
           const seleccion = Object.fromEntries(datos.cotizacion.lineas.map(
             linea => [linea.sku, linea.cantidad]
           ));
-          await guardarPropuesta(payload.tenant_id, seleccion, datos.rango_propuesto, signal);
+          if (state.conversacion) await apiConversacion('/' + state.conversacion + '/cotizacion', 'POST');
+          else await guardarPropuesta(tenant, seleccion, datos.rango_propuesto, signal);
           if (!signal.aborted) document.querySelector('[data-modulo=cotizaciones]').click();
         } catch (error) {
           if (!signal.aborted) estado.textContent = error.message;
@@ -299,7 +363,6 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       elements.proformaView.append(boton, estado);
     }
-    return datos;
   }
 
   async function guardarPropuesta(tenant, seleccion, rango, signal) {
@@ -354,6 +417,10 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   // Renderizado de Proforma Formal
   // =========================================================================
+  function datosSaldo(centimos) {
+    return centimos == null ? '' : `<p>Presupuesto restante: ${Api.formatearSoles(centimos)}</p>`;
+  }
+
   function renderProforma(data) {
     if (!data) return;
 
@@ -387,6 +454,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const minimo = data.rango_propuesto?.minimo_centimos;
       const presupuesto = maximo != null ? `Presupuesto máximo: ${Api.formatearSoles(maximo)}`
         : minimo ? `Presupuesto desde ${Api.formatearSoles(minimo)}` : '';
+      const saldo = datosSaldo(data.presupuesto_restante_centimos);
       const bannerHtml = `
         <div class="proforma-banner warning">
           ${Icons.alertTriangle(20)}
@@ -394,6 +462,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <strong>${esCliente ? 'Estimación del catálogo' : 'Propuesta pendiente de revisión técnica'}</strong>
             <p>${esCliente ? resumen : escapeHtml(data.mensaje)}</p>
             ${presupuesto ? `<p>${presupuesto}</p>` : ''}
+            ${saldo}
           </div>
         </div>
       `;
@@ -755,7 +824,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const titulo = document.querySelector('.brand-title');
     const marca = document.querySelector('.brand-icon');
     const logoOriginal = [...marca.childNodes];
-    const proformaOriginal = elements.proformaView.innerHTML;
     let empresas = [];
     let general = false;
     let modoDemo = false;
@@ -801,6 +869,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const empresa = empresas.find((item) => item.id === id);
       state.tenant = empresa?.activa ? id : null;
       state.contextoComercial = null;
+      state.conversacion = null;
+      state.revisionChat += 1;
       if (esCliente) document.querySelector('#estado-asistente').textContent = 'Canal web';
       state.lastResponse = null;
       state.catalogo = null;
@@ -847,7 +917,12 @@ document.addEventListener('DOMContentLoaded', () => {
       if (panel.open && !panel.hidden) cargarGestion();
       ultimaNotificacion = '';
       if (!portal) notificaciones.hidden = true;
-      if (esCliente && state.tenant) cargarNotificaciones();
+      if (esCliente && state.tenant) {
+        cargarNotificaciones();
+        recuperarChat().catch(error => {
+          if (error.name !== 'AbortError') agregarMensajeChat('bot', error.message);
+        });
+      }
     }
 
     async function cargarEmpresas(id, signal) {

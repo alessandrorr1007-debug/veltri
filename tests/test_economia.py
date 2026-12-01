@@ -213,3 +213,13 @@ def test_costos_multiempresa_compartidos_escalonados_y_sensibilidad():
         assert base[n]["equilibrio_van_por_empresa"] * n >= base[n]["equilibrio_van_consultas_mes"]
     with pytest.raises(ValueError):
         calcular_multiempresa(perfil, 0)
+
+
+def test_piloto_una_empresa_un_anio(perfil):
+    piloto = generar_informe(perfil)["piloto"]
+    assert (piloto["empresas"], piloto["meses"]) == (1, 12)
+    assert piloto["realizable_mes_pen"] == D("152.928")
+    assert piloto["tco_pen"] == D("1298.40")
+    assert piloto["roi_pct"].quantize(D(".01")) == D("41.34")
+    assert piloto["payback"]["meses"].quantize(D(".01")) == D("4.82")
+    assert piloto["van_pen"].quantize(D(".01")) == D("440.66")

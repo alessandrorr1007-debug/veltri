@@ -256,11 +256,37 @@ def _validar_campos(datos: dict, esperados: set[str], etiqueta: str) -> None:
         raise ValueError(f"{etiqueta}: campos incompletos o desconocidos")
 
 
+def calcular_piloto(anexo: dict, base: Supuestos, tasa: Decimal) -> dict:
+    """Proyecta un piloto de una empresa durante un año."""
+    _validar_campos(
+        anexo, {"consultas_mes", "realizacion", "inversion_pen", "operacion_mes_pen"}, "piloto",
+    )
+    inversion = _decimal(anexo["inversion_pen"], "inversion_pen")
+    operacion = _decimal(anexo["operacion_mes_pen"], "operacion_mes_pen")
+    trabajo = replace(base, consultas_mes=anexo["consultas_mes"], realizacion=anexo["realizacion"])
+    tiempos = trabajo.tiempos_por_consulta()
+    minutos = tiempos["asis_rutina"] + tiempos["asis_reproceso"] - (
+        tiempos["tobe_rutina"] + tiempos["tobe_revision"] + tiempos["tobe_reproceso"]
+    )
+    realizable = minutos * trabajo.consultas_mes * trabajo.costo_hora_pen * trabajo.realizacion / 60
+    neto = realizable - operacion
+    tco = inversion + operacion * MESES_ANIO
+    return {
+        "empresas": 1, "meses": MESES_ANIO, "supuestos": asdict(trabajo),
+        "tasa_descuento_anual": tasa, "inversion_pen": inversion, "operacion_mes_pen": operacion,
+        "realizable_mes_pen": realizable, "neto_mes_pen": neto, "tco_pen": tco,
+        "roi_pct": roi(realizable * MESES_ANIO, tco),
+        "payback": payback(inversion, [neto] * MESES_ANIO),
+        "van_pen": van([-inversion, neto * MESES_ANIO], tasa),
+    }
+
+
 def generar_informe(perfil: dict) -> dict:
     """Aplica un perfil académico independiente y tres hipótesis empresariales."""
-    _validar_campos(
-        perfil, {"moneda", "tasa_descuento_anual", "academico", "empresarial"}, "perfil",
-    )
+    campos = {"moneda", "tasa_descuento_anual", "academico", "empresarial"}
+    if isinstance(perfil, dict) and "piloto" in perfil:
+        campos.add("piloto")
+    _validar_campos(perfil, campos, "perfil")
     if perfil["moneda"] != "PEN":
         raise ValueError("El perfil solo admite PEN (soles peruanos)")
     tasa = _decimal(perfil["tasa_descuento_anual"], "tasa_descuento_anual", UNO)
@@ -284,6 +310,7 @@ def generar_informe(perfil: dict) -> dict:
     )
     return {
         "moneda": "PEN", "meses": MESES, "tasa_descuento_anual": tasa,
+        **({"piloto": calcular_piloto(perfil["piloto"], base, tasa)} if "piloto" in perfil else {}),
         "supuestos_pendientes_revision": True,
         "academico": {"naturaleza": "estimacion_de_recursos_imputados", **academico},
         "empresarial": {

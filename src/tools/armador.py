@@ -11,7 +11,8 @@ from src.tools.hardware import potencia_requerida
 
 
 def armar(catalogo: Catalogo, minimo_centimos: int = 0,
-          maximo_centimos: int | None = None, solo_rtx: bool = False) -> dict[str, Any]:
+          maximo_centimos: int | None = None, solo_rtx: bool = False, *,
+          elegir_menor: bool = False) -> dict[str, Any]:
     """Busca mínimo en rango abierto o mayor total bajo un máximo explícito."""
     entero(minimo_centimos, "mínimo")
     if maximo_centimos is not None:
@@ -20,6 +21,7 @@ def armar(catalogo: Catalogo, minimo_centimos: int = 0,
             raise ValueError("Rango invertido")
     if type(solo_rtx) is not bool:
         raise ValueError("solo_rtx debe ser bool")
+    menor = elegir_menor or maximo_centimos is None
     grupos = {c: [p for p in catalogo.listar(c) if p["stock"] > 0]
               for c in ("cpu", "placa", "ram", "ssd", "gpu",
                         "fuente", "gabinete", "refrigeracion")}
@@ -76,20 +78,20 @@ def armar(catalogo: Catalogo, minimo_centimos: int = 0,
             costo_min = subtotal + precios[0]
             minimo_catalogo = costo_min if minimo_catalogo is None else min(
                 minimo_catalogo, costo_min)
-            if maximo_centimos is None:
+            if menor:
                 indice = bisect_left(precios, minimo_centimos - subtotal)
             else:
                 indice = bisect_right(precios, maximo_centimos - subtotal) - 1
             if not 0 <= indice < len(soportes):
                 continue
             total = subtotal + precios[indice]
-            if total < minimo_centimos:
+            if total < minimo_centimos or (maximo_centimos is not None and total > maximo_centimos):
                 continue
             skus = tuple(sorted([p["sku"] for p in base] + list(soportes[indice][1])))
             candidato = (total, skus)
             if (mejor is None
-                    or (maximo_centimos is None and candidato < mejor)
-                    or (maximo_centimos is not None and
+                    or (menor and candidato < mejor)
+                    or (not menor and
                         (total > mejor[0] or (total == mejor[0] and skus < mejor[1])))):
                 mejor = candidato
     if mejor is None:
@@ -101,4 +103,4 @@ def armar(catalogo: Catalogo, minimo_centimos: int = 0,
         raise ValueError("Datos inconsistentes entre búsqueda y validación")
     return {"estado": "propuesta_demo", "cotizacion": resultado,
             "minimo_catalogo_centimos": minimo_catalogo, "hitl_requerido": True,
-            "criterio": "menor_total" if maximo_centimos is None else "mayor_total_en_rango"}
+            "criterio": "menor_total" if menor else "mayor_total_en_rango"}

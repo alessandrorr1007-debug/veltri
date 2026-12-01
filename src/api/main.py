@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.api.asistente import interpretar
+from src.api.conversaciones import rutas_conversaciones
 from src.api.empresas import PORTALES, autorizar, portal, rutas_empresas
 from src.config import Configuracion, cargar_configuracion
 from src.core.seguridad import EntradaBloqueada, validar_entrada_modelo
@@ -370,6 +371,18 @@ def crear_app(
             "categorias": resultado,
             "total_productos": sum(len(v) for v in resultado.values()),
         }
+
+    if plataforma is not None:
+        def consulta_local(mensaje, tenant, empresa, catalogo):
+            orq = Orquestador(
+                guiones={}, configuracion=Configuracion(usar_mock=True),
+                catalogo=catalogo, almacen=plataforma.almacen,
+            )
+            return ejecutar_consulta(SolicitudAPI(
+                mensaje=mensaje, canal="web", tenant_id=tenant,
+            ), orq, empresa)
+
+        aplicacion.include_router(rutas_conversaciones(plataforma, config, consulta_local))
 
     frontend_dir = Path(__file__).resolve().parent.parent.parent / "frontend"
     if (frontend_dir / "index.html").is_file():

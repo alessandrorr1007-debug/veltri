@@ -1,6 +1,12 @@
 {
   "moneda": "PEN",
   "tasa_descuento_anual": "0.12",
+  "piloto": {
+    "consultas_mes": 120,
+    "realizacion": "0.30",
+    "inversion_pen": "360",
+    "operacion_mes_pen": "78.20"
+  },
   "academico": {
     "supuestos": {
       "consultas_mes": 0,

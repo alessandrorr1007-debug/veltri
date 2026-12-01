@@ -217,6 +217,7 @@ puede actuar sobre expedientes de sus empresas y el cliente solo sobre los propi
 |---|---|
 | PORTAL-1 | El lanzador reserva los tres puertos antes de servir y los libera al detener. |
 | PORTAL-2 | El backend acepta los dos orígenes locales exactos y rechaza orígenes y cruces de rol ajenos; inicia sesiones sintéticas sin credenciales únicamente en modo local explícito. |
+| PORTAL-MEM | Continuar la conversación | Historial y preferencias sobreviven al reinicio con la misma sesión y empresa. Otro tenant o sesión no accede. | FastAPI, LangGraph y SQLite | `src/graph/conversacion.py::conversar`, `src/conversaciones.py::Conversaciones` | `tests/test_proceso_comercial.py::test_conversacion_recupera_contexto_sqlite_y_aisla_sesiones` | pytest |
 | PORTAL-3 | Una cotización creada por el cliente aparece en el panel del personal. La verificación humana actualiza el seguimiento y las notificaciones del cliente. |
 
 La implementación se divide en arranque local, sesiones y registro, integración de vistas
@@ -799,6 +800,17 @@ TO-BE incorpora S/ 1.038,72 de labor y S/ 402,20 de soporte mensual. La diferenc
 **S/ 19.963,52** en TCO a 36 meses valoriza todo el tiempo liberado. El cálculo de retorno
 usa solo la proporción realizable de ese valor.
 
+### Piloto de una empresa a 12 meses
+
+El perfil económico incluye una inversión de S/ 360, operación mensual de S/ 78,20
+y 120 consultas al mes. Conserva el supuesto empresarial de 10,62 minutos liberados
+por consulta a S/ 24 por hora. Al realizar el 30 % del ahorro, el beneficio mensual
+es S/ 152,928 y el flujo neto mensual es S/ 74,728. Con el flujo anual al cierre
+del mes 12 y un descuento anual del 12 %, el TCO incremental es S/ 1.298,40,
+el ROI es 41,34 %, el payback es 4,82 meses y el VAN es S/ 440,66.
+El resultado se calcula en `src/economia.py::calcular_piloto` y se valida en
+`tests/test_economia.py::test_piloto_una_empresa_un_anio`.
+
 ### Flujos, ROI, payback y VAN
 
 El flujo incremental incluye solo el beneficio realizable menos el soporte adicional.
@@ -949,6 +961,30 @@ propuesta y JSON al cambiar de empresa. Una operación ya concluida puede perman
 historial de la empresa de origen.
 
 Las revisiones de catálogo y políticas se sincronizan con Chroma antes de la siguiente consulta.
+El portal del cliente abre automáticamente un chat por sesión y empresa.
+SQLite reutiliza la conversación existente y conserva las preferencias y la propuesta
+junto con los 100 turnos más recientes.
+FastAPI valida el acceso y filtra la entrada antes de ejecutar el grafo LangGraph.
+El grafo actualiza preferencias tipadas, consulta el catálogo autorizado y devuelve
+`ConsultaResponse`. SQLite guarda el estado final y el historial con control de versión.
+El alta o ajuste de una cotización y su vínculo con la conversación se guardan en la
+misma transacción. Con un presupuesto explícito, el grafo arma una propuesta inicial
+con el catálogo vigente y pregunta por el uso si todavía falta. Groq recibe señales
+filtradas, preferencias y el tipo de resultado para redactar una frase contextual.
+Las herramientas locales calculan importes y la revisión humana sigue regida por el
+proceso comercial.
+
+```mermaid
+flowchart LR
+  P[Portal cliente] --> A[FastAPI y filtro de entrada]
+  A --> G[LangGraph]
+  G --> T[Catálogo y RAG de la empresa]
+  G --> O[Groq con señales filtradas]
+  A <--> S[(SQLite historial y preferencias)]
+  A --> C[Proceso comercial y revisión humana]
+  C --> S
+```
+
 La indexación lee los datos de SQLite y comparte las reglas sintéticas de hardware.
 Las citas retienen los nombres lógicos de fuentes originales. SQLite serializa las escrituras.
 El almacenamiento se ubica en `<datos>/plataforma/comercial.sqlite3` y

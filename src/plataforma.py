@@ -107,6 +107,12 @@ class Plataforma:
                 CREATE TABLE IF NOT EXISTS sesiones (
                     token TEXT PRIMARY KEY, usuario TEXT REFERENCES usuarios,
                     caduca INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS conversaciones (
+                    tenant TEXT NOT NULL REFERENCES empresas, sesion TEXT NOT NULL
+                    REFERENCES sesiones(token) ON DELETE CASCADE,
+                    id TEXT NOT NULL, titulo TEXT NOT NULL, actualizado INTEGER NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 0, estado TEXT NOT NULL,
+                    PRIMARY KEY (tenant, sesion, id));
                 CREATE TABLE IF NOT EXISTS identidades_demo_portal (
                     tipo TEXT PRIMARY KEY, usuario TEXT UNIQUE NOT NULL REFERENCES usuarios);
                 CREATE TABLE IF NOT EXISTS productos (

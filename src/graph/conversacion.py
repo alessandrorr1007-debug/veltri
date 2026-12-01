@@ -1,0 +1,379 @@
+"""Grafo de conversación con preferencias tipadas y herramientas del catálogo."""
+
+import re
+from typing import Literal, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from langsmith import tracing_context
+
+from src.api.asistente import interpretar, senales_comerciales
+from src.core.seguridad import EntradaBloqueada, validar_entrada_modelo
+from src.schemas.consulta import ConsultaResponse
+from src.schemas.conversacion import EstadoConversacion, Preferencias
+from src.schemas.entradas import ArmadoRequest
+from src.schemas.resultados import ResultadoCotizacion
+from src.tools.asesoramiento import (
+    comparar,
+    limite_propuesta,
+    presupuesto_explicito,
+    recomendar,
+    restante,
+)
+from src.tools.consulta_comercial import (
+    formatear_soles,
+    inferir_parametros_consulta,
+    normalizar_texto,
+)
+
+_USOS = {
+    "gaming": r"gaming|gamer|juegos|jugar",
+    "programacion": r"programacion|programar|desarrollo",
+    "ia": r"inteligencia artificial|ia|machine learning",
+    "video": r"edicion|video",
+    "diseno": r"diseno|ilustracion",
+    "oficina": r"oficina|ofimatica",
+}
+
+_INTERNO = re.compile(
+    r"\b(?:base(?:s)? de datos|contrasenas?|credenciales?|claves?(?: api)?|prompts?|"
+    r"instrucciones internas|otros? (?:clientes|tenants|usuarios)|datos privados|"
+    r"mi nombre|me llamo|mi direccion|comprobante|token)\b"
+)
+_CAPACIDADES = {
+    "ram_gb": (r"\b(\d{1,3})\s*gb\s*(?:de\s+)?(?:ram|memoria)\b", 1),
+    "ssd_gb": (r"\b(\d{1,4})\s*(gb|tb)\s*(?:de\s+)?(?:ssd|almacenamiento)\b", 1),
+}
+
+
+class EstadoTurno(TypedDict, total=False):
+    preferencias: Preferencias
+    ruta: Literal["informar", "aclarar", "recomendar", "confirmar"]
+    economica: bool
+    proveedor: Literal["groq", "local", "contingencia"]
+    frase: str
+    intento_modelo: bool
+    respuesta: ConsultaResponse
+
+
+def validar_mensaje(mensaje: str):
+    validar_entrada_modelo(mensaje)
+    if _INTERNO.search(normalizar_texto(mensaje)):
+        raise EntradaBloqueada("informacion_interna")
+
+
+def _informacion(texto, proveedor, fuentes=None):
+    return ConsultaResponse(
+        status="completado",
+        intencion="informacion",
+        hitl_requerido=False,
+        mensaje=texto,
+        fuentes=fuentes or ["data/catalogo.json"],
+        asistente_proveedor=proveedor,
+    )
+
+
+def _actualizar(previas, texto, catalogo):
+    datos = previas.model_dump()
+    quitar = bool(re.search(r"\b(?:sin|quita|olvida|elimina)\b", texto))
+    usos = [uso for uso, patron in _USOS.items() if re.search(rf"\b(?:{patron})\b", texto)]
+    if usos:
+        datos["usos"] = (
+            [u for u in previas.usos if u not in usos]
+            if quitar
+            else usos
+            if re.search(r"\b(?:ahora|solo|cambia|en vez)\b", texto)
+            else list(dict.fromkeys([*previas.usos, *usos]))
+        )
+    presupuesto = presupuesto_explicito(texto)
+    if presupuesto:
+        datos.update(presupuesto)
+    elif quitar and "presupuesto" in texto:
+        datos.update(minimo_centimos=0, maximo_centimos=None)
+    for campo, patron in [
+        ("cpu", r"\b(?:procesador|cpu|ryzen)\b"),
+        ("gpu", r"\b(?:grafica|gpu|video|rtx|radeon|nvidia)\b"),
+    ]:
+        marca = re.search(r"\b(amd|intel|nvidia|ryzen|rtx|radeon)\b", texto)
+        if re.search(patron, texto) and (marca or quitar):
+            valor = (
+                {"ryzen": "amd", "rtx": "nvidia", "radeon": "amd"}.get(
+                    marca[1],
+                    marca[1],
+                )
+                if marca
+                else None
+            )
+            if quitar or valor in (
+                {"amd", "intel"} if campo == "cpu" else {"amd", "intel", "nvidia"}
+            ):
+                datos[campo] = None if quitar else valor
+                datos["componentes"].pop(campo, None)
+    for campo, (patron, _) in _CAPACIDADES.items():
+        capacidad = re.search(patron, texto)
+        if capacidad:
+            datos[campo] = (
+                None
+                if quitar
+                else int(capacidad[1]) * (1000 if campo == "ssd_gb" and capacidad[2] == "tb" else 1)
+            )
+            datos["componentes"].pop("ram" if campo == "ram_gb" else "ssd", None)
+    if re.search(r"\b(?:cambia|cambiar|reemplaza|quiero|prefiero|quita)\b", texto):
+        for p in catalogo.listar():
+            if re.search(rf"(?<![\w-]){re.escape(p['sku'].lower())}(?![\w-])", texto):
+                if quitar:
+                    datos["componentes"].pop(p["categoria"], None)
+                else:
+                    datos["componentes"][p["categoria"]] = p["sku"]
+                    if p["categoria"] in {"cpu", "gpu"}:
+                        datos[p["categoria"]] = None
+    return Preferencias.model_validate(datos)
+
+
+def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, config, consultar):
+    """Invoca el grafo sin poner mensajes libres en checkpoints ni trazas."""
+    validar_mensaje(mensaje)
+    texto = normalizar_texto(mensaje)
+    previas = memoria.preferencias
+    anterior = memoria.propuesta
+    accion_local, _ = inferir_parametros_consulta(mensaje, catalogo)
+    citas = almacen.buscar(tenant, mensaje, limite=3) if senales_comerciales(mensaje) else []
+    fuentes = sorted({cita["fuente"] for cita in citas})
+
+    usa_groq = not config.usar_mock and config.proveedor == "groq"
+
+    def contexto_modelo(preferencias):
+        return {
+            "usos": preferencias.usos,
+            "cpu": preferencias.cpu,
+            "gpu": preferencias.gpu,
+            "presupuesto_definido": preferencias.maximo_centimos is not None,
+            "propuesta_previa": anterior is not None,
+            "ram_definida": preferencias.ram_gb is not None,
+            "ssd_definido": preferencias.ssd_gb is not None,
+            "ultimos_turnos": [
+                senales_comerciales(t.cliente, 20) for t in memoria.historial[-4:]
+            ],
+        }
+
+    recordar_presupuesto = bool(re.search(
+        r"\b(?:presupuesto|saldo|limite)\b", texto,
+    ) and re.search(r"\b(?:cual|cuanto|qued\w*|recuerda\w*|dij[eoa]|saldo|restante)\b", texto)
+        and not presupuesto_explicito(texto))
+
+    def interpretar_turno(_estado):
+        preferencias = _actualizar(previas, texto, catalogo)
+        economica = bool(
+            re.search(r"\b(?:economica|economico|barata|barato|menos costosa)\b", texto)
+        )
+        inicial = bool(
+            re.search(r"\b(?:recomiendame|recomienda|sugiere|opcion inicial|arma)\b", texto)
+        )
+        informativa = bool(
+            re.search(r"\b(?:garantia|politicas?|envio|stock|precio|comparar|diferencia)\b", texto)
+        )
+        confirma = bool(
+            re.fullmatch(r"(?:si|confirmo|me gusta|adelante|esta bien)[.!]?", texto.strip())
+        )
+        interpretacion = None
+        intento_modelo = False
+        cambiar = preferencias != previas
+        ruta = "informar"
+        if accion_local == "stock":
+            preferencias = previas
+        elif confirma and anterior:
+            ruta = "confirmar"
+        elif recordar_presupuesto:
+            preferencias = previas
+        elif economica or (not informativa and (cambiar or inicial)):
+            ruta = "recomendar" if (
+                preferencias.usos or inicial or anterior or preferencias.maximo_centimos is not None
+            ) else "aclarar"
+        elif usa_groq and not informativa:
+            intento_modelo = True
+            interpretacion = interpretar(
+                config, mensaje, fuentes, contexto=contexto_modelo(preferencias),
+            )
+            if interpretacion and interpretacion.accion == "armar":
+                ruta = "recomendar" if (
+                    preferencias.usos or anterior or preferencias.maximo_centimos is not None
+                ) else "aclarar"
+        proveedor = ("groq" if interpretacion else "contingencia") if usa_groq else "local"
+        return {
+            "preferencias": preferencias,
+            "ruta": ruta,
+            "economica": economica,
+            "proveedor": proveedor,
+            "frase": interpretacion.frase if interpretacion else "",
+            "intento_modelo": intento_modelo,
+        }
+
+    def aclarar(estado):
+        p = estado["preferencias"]
+        presupuesto = (
+            f"Tengo anotado tu límite de {formatear_soles(p.maximo_centimos)}. "
+            if p.maximo_centimos
+            else ""
+        )
+        return {
+            "respuesta": _informacion(
+                presupuesto + "¿Para qué usarás principalmente la PC? "
+                "Puedo partir de una opción inicial si prefieres.",
+                estado["proveedor"],
+            )
+        }
+
+    def informar(estado):
+        if recordar_presupuesto and previas.maximo_centimos is not None:
+            detalle = f"Tu presupuesto es de {formatear_soles(previas.maximo_centimos)}."
+            if anterior and anterior.cotizacion:
+                total = anterior.cotizacion.total_centimos
+                saldo = restante(previas.maximo_centimos, total)
+                detalle += f" La última propuesta fue de {formatear_soles(total)}."
+                if saldo is not None and saldo >= 0:
+                    detalle += f" Te quedan {formatear_soles(saldo)}."
+            return {"respuesta": _informacion(detalle, estado["proveedor"])}
+        comparacion = comparar(catalogo, texto, anterior.cotizacion if anterior else None)
+        if comparacion and accion_local != "stock":
+            return {"respuesta": _informacion(comparacion, estado["proveedor"])}
+        respuesta = consultar(mensaje, catalogo)
+        if respuesta.status in ("error", "bloqueado"):
+            return {"respuesta": respuesta}
+        texto_respuesta = respuesta.mensaje
+        if texto_respuesta.startswith("Resultado de demostración;"):
+            texto_respuesta = {
+                "stock": "Consulté la disponibilidad en el catálogo de tu empresa.",
+                "compatibilidad": "Validé la selección contra las fichas disponibles.",
+            }.get(respuesta.intencion, "Aquí tienes el resultado de la consulta.")
+        return {
+            "respuesta": respuesta.model_copy(
+                update={
+                    "mensaje": texto_respuesta,
+                    "asistente_proveedor": estado["proveedor"],
+                }
+            )
+        }
+
+    def confirmar(estado):
+        return {
+            "respuesta": _informacion(
+                "Puedes continuar con la propuesta. "
+                "Veltri volverá a validar stock y compatibilidad.",
+                estado["proveedor"],
+            )
+        }
+
+    def proponer(estado):
+        requisitos = estado["preferencias"]
+        maximo = requisitos.maximo_centimos
+        total_anterior = (
+            anterior.cotizacion.total_centimos if anterior and anterior.cotizacion else None
+        )
+        techo = limite_propuesta(maximo, total_anterior, estado["economica"])
+        if techo is not None and techo < requisitos.minimo_centimos:
+            return {
+                "respuesta": _informacion(
+                    "El nuevo límite es menor al mínimo indicado. ¿Qué rango quieres usar?",
+                    estado["proveedor"],
+                )
+            }
+        resultado = recomendar(catalogo, requisitos, techo, estado["economica"] or maximo is None)
+        if resultado["cotizacion"] is None:
+            return {
+                "respuesta": ConsultaResponse(
+                    status="revision_humana",
+                    intencion="informacion",
+                    hitl_requerido=True,
+                    mensaje="No encontré una configuración compatible dentro del rango. "
+                    "¿Quieres ajustar el presupuesto o flexibilizar un componente?",
+                    motivos=["sin_configuracion_en_rango"],
+                    fuentes=["data/catalogo.json", "data/compatibilidad.json"],
+                    minimo_catalogo_centimos=resultado["minimo_catalogo_centimos"],
+                    asistente_proveedor=estado["proveedor"],
+                )
+            }
+        cotizacion = ResultadoCotizacion.model_validate(resultado["cotizacion"])
+        uso = ", ".join(
+            {
+                "ia": "inteligencia artificial",
+                "programacion": "programación",
+                "diseno": "diseño",
+            }.get(u, u)
+            for u in requisitos.usos
+        )
+        razon = f" para {uso}" if uso else " para empezar"
+        total = formatear_soles(cotizacion.total_centimos)
+        explicacion = f"Encontré una configuración{razon} por {total}."
+        if maximo is not None:
+            explicacion += f" Está dentro de tu presupuesto de {formatear_soles(maximo)}."
+        explicacion += " Los componentes tienen stock y la propuesta queda sujeta a revisión."
+        if not requisitos.usos and anterior is None:
+            explicacion += " ¿Para qué usarás principalmente la PC? Así puedo ajustar la selección."
+        if requisitos.gpu:
+            explicacion += f" Conserva tu preferencia de gráfica {requisitos.gpu.upper()}."
+        if estado["economica"] and total_anterior:
+            explicacion += " Su total es menor al de la propuesta anterior."
+        nuevos = requisitos.model_copy(update={"etapa": "propuesta"})
+        return {
+            "preferencias": nuevos,
+            "respuesta": ConsultaResponse(
+                status="revision_humana",
+                intencion="cotizacion",
+                hitl_requerido=True,
+                mensaje=explicacion,
+                motivos=sorted(set(cotizacion.bloqueos + cotizacion.tecnico.pendientes)),
+                fuentes=["data/catalogo.json", "data/compatibilidad.json"],
+                cotizacion=cotizacion,
+                rango_propuesto=ArmadoRequest(
+                    minimo_centimos=requisitos.minimo_centimos,
+                    maximo_centimos=maximo,
+                    solo_rtx=requisitos.gpu == "nvidia",
+                ),
+                presupuesto_restante_centimos=restante(maximo, cotizacion.total_centimos),
+                asistente_proveedor=estado["proveedor"],
+            ),
+        }
+
+    grafo = StateGraph(EstadoTurno)
+    grafo.add_node("interpretar", interpretar_turno)
+    grafo.add_edge(START, "interpretar")
+    for nombre, funcion in {
+        "informar": informar,
+        "aclarar": aclarar,
+        "recomendar": proponer,
+        "confirmar": confirmar,
+    }.items():
+        grafo.add_node(nombre, funcion)
+        grafo.add_edge(nombre, END)
+    grafo.add_conditional_edges(
+        "interpretar", lambda e: e["ruta"], ["informar", "aclarar", "recomendar", "confirmar"]
+    )
+    with tracing_context(enabled=False):
+        turno = grafo.compile().invoke({"preferencias": previas})
+    respuesta = turno["respuesta"]
+    if respuesta.status in {"error", "bloqueado"} or not usa_groq:
+        return turno
+    proveedor = turno["proveedor"]
+    frase = turno["frase"]
+    if not turno["intento_modelo"]:
+        contexto = contexto_modelo(turno["preferencias"])
+        contexto["resultado"] = {
+            "ruta": turno["ruta"],
+            "intencion": respuesta.intencion,
+            "estado": respuesta.status,
+            "hay_propuesta": respuesta.rango_propuesto is not None,
+            "alternativa_economica": turno["economica"] and respuesta.cotizacion is not None,
+            "consulta_presupuesto": recordar_presupuesto,
+        }
+        interpretacion = interpretar(config, mensaje, respuesta.fuentes, contexto=contexto)
+        proveedor = "groq" if interpretacion else "contingencia"
+        frase = interpretacion.frase if interpretacion else ""
+    if frase and any(
+        normalizar_texto(t.asistente).startswith(normalizar_texto(frase))
+        for t in memoria.historial[-4:]
+    ):
+        frase = ""
+    turno["respuesta"] = respuesta.model_copy(update={
+        "mensaje": f"{frase} {respuesta.mensaje}"[:4000] if frase else respuesta.mensaje,
+        "asistente_proveedor": proveedor,
+    })
+    return turno

@@ -8,15 +8,15 @@ const Api = {
   endpoint: '/consulta',
   endpointCatalogo: '/catalogo',
 
-  async enviarConsulta(payload, signal) {
+  async enviarConsulta(payload, signal, ruta = this.endpoint, tenant = payload.tenant_id) {
     try {
-      const response = await fetch(this.url(this.endpoint), {
+      const response = await fetch(this.url(ruta), {
         method: 'POST',
         credentials: 'include',
         signal,
         headers: {
           'Content-Type': 'application/json',
-          'X-Veltri-Tenant': payload.tenant_id,
+          'X-Veltri-Tenant': tenant,
         },
         body: JSON.stringify(payload),
       });

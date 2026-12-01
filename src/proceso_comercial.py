@@ -93,7 +93,7 @@ class ProcesosComerciales:
         self._evento(db, proceso, accion, ahora)
         return proceso
 
-    def solicitar(self, requisito: Requerimiento):
+    def solicitar(self, requisito: Requerimiento, *, vincular=None):
         ahora = int(self.reloj())
         with self.plataforma.db(True) as db:
             self.plataforma.vigente(db, self.acceso)
@@ -104,6 +104,8 @@ class ProcesosComerciales:
                 self.acceso.tenant, proceso.id, self.acceso.usuario, proceso.model_dump_json(),
             ))
             self._evento(db, proceso, "solicitar", ahora)
+            if vincular is not None:
+                vincular(db, proceso)
             return proceso
 
     def _vencer(self, db, proceso, ahora):
@@ -143,7 +145,7 @@ class ProcesosComerciales:
             return [NotificacionProceso(proceso=f[0], version=f[1], fecha=f[2], estado=f[3])
                     for f in filas]
 
-    def actuar(self, id_proceso: str, evento: EventoProceso):
+    def actuar(self, id_proceso: str, evento: EventoProceso, *, vincular=None):
         ahora = int(self.reloj())
         with self.plataforma.db(True) as db:
             self.plataforma.vigente(db, self.acceso)
@@ -177,4 +179,7 @@ class ProcesosComerciales:
                     and proceso.comprobante != evento.referencia_pago):
                 raise TransicionInvalida("La referencia debe coincidir con el comprobante")
             resultado = self._ejecutar(db, proceso, evento, fila["usuario"], ahora)
-            return self._actualizar(db, resultado, accion, ahora)
+            actualizado = self._actualizar(db, resultado, accion, ahora)
+            if vincular is not None:
+                vincular(db, actualizado)
+            return actualizado
