@@ -116,7 +116,10 @@ class ProcesosComerciales:
         ahora = int(self.reloj())
         with self.plataforma.db(True) as db:
             self.plataforma.vigente(db, self.acceso)
-            sql = "SELECT datos, usuario FROM procesos_comerciales WHERE tenant=?"
+            sql = """SELECT datos, usuario, (
+                SELECT creado FROM eventos_comerciales e
+                WHERE e.tenant=p.tenant AND e.proceso=p.id AND e.version=1
+            ) AS fecha FROM procesos_comerciales p WHERE tenant=?"""
             params = (self.acceso.tenant,)
             if self.acceso.rol == "cliente":
                 sql += " AND usuario=?"
@@ -124,7 +127,7 @@ class ProcesosComerciales:
             filas = db.execute(sql + " ORDER BY rowid DESC LIMIT 100", params).fetchall()
             return [VistaProceso(
                 proceso=self._vencer(db, ProcesoComercial.model_validate_json(fila[0]), ahora),
-                propia=fila["usuario"] == self.acceso.usuario,
+                propia=fila["usuario"] == self.acceso.usuario, fecha=fila["fecha"],
             ) for fila in filas]
 
     def notificaciones(self):

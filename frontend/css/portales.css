@@ -1,0 +1,172 @@
+/* Distribución de los portales locales. La consola integrada usa su diseño habitual. */
+#portal-titulo, .consultas-rapidas { display: none; }
+body:is([data-portal="cliente"], [data-portal="personal"]) {
+  --portal-sidebar: 246px;
+  --portal-header: 72px;
+  display: grid;
+  grid-template-columns: var(--portal-sidebar) minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  min-height: 100dvh;
+}
+body.menu-plegado { --portal-sidebar: 72px !important; }
+body[data-portal="cliente"] .app-header,
+body[data-portal="personal"] .app-header { grid-column: 1 / -1; z-index: 3; }
+body[data-portal="cliente"] .header-container,
+body[data-portal="personal"] .header-container {
+  height: var(--portal-header);
+  max-width: none;
+  justify-content: flex-start;
+  gap: var(--space-3);
+  padding: 0 var(--space-5);
+}
+body:is([data-portal="cliente"], [data-portal="personal"]) .header-controls { margin-inline-start: auto; }
+body:is([data-portal="cliente"], [data-portal="personal"]) .nav-tabs,
+body:is([data-portal="cliente"], [data-portal="personal"]) .empresa-barra,
+body:is([data-portal="cliente"], [data-portal="personal"]) #panel-empresas > summary,
+body:is([data-portal="cliente"], [data-portal="personal"]) #notificaciones-cliente > summary,
+body[data-portal="cliente"] #btn-view-json { display: none; }
+#portal-menu {
+  grid-column: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-4) var(--space-3);
+  background: var(--color-primary-900);
+  color: var(--color-primary-50);
+}
+#portal-menu button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--target-min-size);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+#portal-menu button svg { flex-shrink: 0; }
+#portal-menu button:hover, #portal-menu button[aria-current="page"] {
+  background: var(--color-primary-700);
+  border-color: var(--color-primary-400);
+}
+#portal-menu button:focus-visible { outline: 2px solid var(--color-primary-200); outline-offset: 2px; }
+.menu-plegado #portal-menu button { justify-content: center; }
+.menu-plegado #portal-menu span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+body:is([data-portal="cliente"], [data-portal="personal"]) .main-content {
+  grid-column: 2;
+  min-width: 0;
+  width: 100%;
+  max-width: 1520px;
+  padding: var(--space-6);
+  margin: 0 auto;
+}
+body:is([data-portal="cliente"], [data-portal="personal"]) footer { grid-column: 1 / -1; }
+body:is([data-portal="cliente"], [data-portal="personal"]) #portal-titulo {
+  display: block;
+  margin: 0 0 var(--space-5);
+  font-size: clamp(1.3rem, 2.6vw, 2rem);
+  letter-spacing: -.025em;
+}
+body[data-portal="cliente"] .consultas-rapidas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-default);
+}
+body[data-portal="cliente"] .commercial-layout {
+  grid-template-columns: minmax(0, 1fr) minmax(0, .92fr);
+}
+body[data-portal="cliente"] .commercial-layout .panel-card { min-width: 0; overflow-wrap: anywhere; }
+body[data-portal="cliente"] .chat-window { height: clamp(245px, 43vh, 490px); min-height: 0; }
+body[data-portal="cliente"] .proforma-container { min-height: 0; overflow-x: auto; }
+body[data-portal="cliente"] .empty-state { min-height: 145px; padding: var(--space-5); }
+body[data-portal="cliente"] .continuar-cotizacion { margin-top: var(--space-3); }
+body:is([data-portal="cliente"], [data-portal="personal"]) #panel-empresas { padding: var(--space-4); }
+body:is([data-portal="cliente"], [data-portal="personal"]) .procesos-comerciales article {
+  background: var(--bg-surface);
+  padding: var(--space-4);
+  border-inline-start: 3px solid var(--color-primary-500);
+}
+body[data-portal="personal"] .procesos-comerciales input[type="search"] {
+  min-height: var(--target-min-size);
+  width: min(100%, 320px);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+}
+@media (max-width: 1080px) {
+  body[data-portal="cliente"] .commercial-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 740px) {
+  body:is([data-portal="cliente"], [data-portal="personal"]) {
+    --portal-header: 64px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr auto;
+  }
+  body:is([data-portal="cliente"], [data-portal="personal"]) #portal-menu {
+    grid-row: 2;
+    flex-direction: row;
+    overflow-x: auto;
+    padding: var(--space-2);
+  }
+  body.menu-plegado #portal-menu { display: none; }
+  #portal-menu button { width: auto; flex-shrink: 0; }
+  body:is([data-portal="cliente"], [data-portal="personal"]) .main-content {
+    grid-column: 1;
+    grid-row: 3;
+    padding: var(--space-3);
+  }
+  body:is([data-portal="cliente"], [data-portal="personal"]) .header-container {
+    gap: var(--space-2);
+    padding: 0 var(--space-2);
+  }
+  body:is([data-portal="cliente"], [data-portal="personal"]) .brand-section .brand-icon,
+  body:is([data-portal="cliente"], [data-portal="personal"]) .brand-subtitle,
+  body:is([data-portal="cliente"], [data-portal="personal"]) .tenant-badge label { display: none; }
+  body:is([data-portal="cliente"], [data-portal="personal"]) .tenant-badge select { max-width: 130px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #portal-menu *, #portal-toggle { transition: none; }
+}
+#aviso-chat { display: none; }
+body[data-portal="cliente"] #aviso-chat {
+  display: block;
+  margin: 0;
+  padding: var(--space-2) var(--space-4) 0;
+  color: var(--text-muted);
+  font-size: .8rem;
+}
+.inventario-tabla { max-height: 520px; margin: var(--space-3) 0; overflow: auto; }
+.inventario-tabla thead { position: sticky; top: 0; }
+body[data-portal="cliente"] .proforma-table :is(th, td):nth-child(2) { display: none; }
+body[data-portal="cliente"] .proforma-table :is(th, td):nth-child(n+3) { white-space: nowrap; }
+body[data-portal="cliente"] .proforma-table { min-width: 385px; }
+body:is([data-portal="cliente"], [data-portal="personal"]) .header-container { flex-wrap: nowrap; }
+body:is([data-portal="cliente"], [data-portal="personal"]) .brand-section { min-width: 0; }
+body:is([data-portal="cliente"], [data-portal="personal"]) .brand-section > div:last-child { min-width: 0; }
+body:is([data-portal="cliente"], [data-portal="personal"]) .brand-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 740px) {
+  body:is([data-portal="cliente"], [data-portal="personal"]) .header-controls { flex: 0 0 auto; }
+  body:is([data-portal="cliente"], [data-portal="personal"]) .brand-title { font-size: .9rem; }
+  body[data-portal="cliente"] .chat-window { height: clamp(190px, 36vh, 310px); }
+}

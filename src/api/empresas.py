@@ -86,11 +86,8 @@ class Resolver(Contrato):
 
 
 def respuesta_proceso(proceso: ProcesoComercial) -> ConsultaResponse:
-    pendientes = {
-        "alternativas", "abastecimiento", "sin_cotizacion", "cotizacion_enviada",
-        "pago_pendiente", "revision_pago",
-    }
-    requiere_revision = proceso.estado in pendientes
+    excepciones = {"alternativas", "abastecimiento", "sin_cotizacion", "revision_pago"}
+    requiere_revision = proceso.estado in excepciones
     return ConsultaResponse(
         status="revision_humana" if requiere_revision else "completado",
         intencion="informacion", hitl_requerido=requiere_revision,

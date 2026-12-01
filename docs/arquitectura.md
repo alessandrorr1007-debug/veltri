@@ -233,7 +233,27 @@ La fuente funcional de este proceso es el diagrama SVG suministrado por el usuar
 | TOBE-5 | Autorizar o rechazar, actualizar y notificar resultado. | El resultado durable se muestra a su propietario dentro del tenant. A8 consulta la operación por clave. No hay cargo ni despacho real. |
 | TOBE-6 | Exponer alternativas y mínimo, reconocer rangos abiertos y emitir JSON UTF-8. | CP-3 y CP-4 comprueban el contrato y la UI. CP-7 cubre «a más» y «lo más barato». La CLI de economía se ejecuta con una tubería que decodifica UTF-8. |
 
-El flujo se ejecuta en `src/graph/proceso.py` y mantiene el DAG de consultas individuales de `POST /consulta`. Un evento autorizado abre un tramo acotado del grafo. SQLite guarda el estado y cada versión en la misma transacción. El cliente ve la cotización y el resultado en **Historial y administración**, con actualización al abrir el panel o pulsar **Actualizar solicitudes**.
+El flujo se ejecuta en `src/graph/proceso.py` y mantiene el DAG de consultas individuales de `POST /consulta`. Un evento autorizado abre un tramo acotado del grafo. SQLite guarda el estado y cada versión en la misma transacción. El cliente abre directamente el **Asistente inteligente** y puede llevar la selección y el rango
+tipados a **Mis cotizaciones**. El servidor recalcula la propuesta con el grafo del expediente.
+**Mis pedidos** permite reportar comprobantes sintéticos, y **Notificaciones** consulta los eventos
+propios del tenant. El panel del personal agrupa expedientes por estado y reserva la autorización
+del pago a un rol autorizado distinto del titular.
+
+**PORTAL-4 · Asistente y propuesta.** El perfil Groq usa una única llamada acotada con salida
+tipada, a través de `get_llm()`. Conserva montos, identificadores y cálculos en local. El proveedor
+recibe vocabulario de hardware permitido y nombres de fuentes RAG recuperadas para el tenant.
+Las consultas de pagos sensibles y las solicitudes estructuradas usan la ruta local. Ante
+límite, error o salida inválida, el catálogo local sigue disponible. La interfaz atribuye una
+respuesta a Groq solo cuando usó una salida válida del proveedor. La estimación conserva los
+pendientes técnicos de CP-1; la propuesta comercial simulada se emite automáticamente si cumple
+TOBE-2 y TOBE-3. Las vistas previas usan una bandeja temporal, y la revisión durable corresponde
+al expediente y sus excepciones. Pasar a pago pendiente expresa una espera del cliente.
+La conciliación reportada siempre exige revisión humana antes de autorizar.
+
+**Verificación.** `tests/test_proceso_comercial.py::test_asistente_groq_propuesta_y_privacidad`
+cubre la separación entre interpretación, RAG, catálogo, privacidad y emisión automática.
+`test_portales_demo_sin_credenciales_y_roles_aislados` ejercita confirmación y notificaciones
+con orígenes y sesiones independientes.
 
 ```mermaid
 flowchart TD

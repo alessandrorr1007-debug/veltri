@@ -11,13 +11,22 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from src.api.empresas import PORTALES, autorizar, rutas_empresas
+from src.api.asistente import interpretar
+from src.api.empresas import PORTALES, autorizar, portal, rutas_empresas
 from src.config import Configuracion, cargar_configuracion
+from src.core.seguridad import EntradaBloqueada, validar_entrada_modelo
 from src.graph.workflow import Orquestador
 from src.knowledge.almacen import Almacen
+from src.knowledge.vectorizacion import tokens
 from src.plataforma import Operaciones, Plataforma
 from src.schemas.consulta import ConsultaResponse
-from src.schemas.flujo import SolicitudAPI
+from src.schemas.entradas import ArmadoRequest
+from src.schemas.flujo import (
+    ParametrosArmado,
+    ParametrosCotizacion,
+    ParametrosSeleccion,
+    SolicitudAPI,
+)
 from src.tools.catalogo import Catalogo
 from src.tools.consulta_comercial import atender_consulta_comercial, inferir_parametros_consulta
 from src.tools.registro import RegistroPorTenant
@@ -153,16 +162,20 @@ def crear_app(
         try:
             empresa = None
             orq = orquestador
+            es_asistente = acceso is not None and portal(request)[0] == "cliente"
             if acceso is not None:
                 empresa, catalogo = plataforma.contexto(acceso.tenant)
                 operaciones = Operaciones(plataforma, acceso)
-                orq = Orquestador(guiones={}, configuracion=config, catalogo=catalogo,
-                                  registro=operaciones, bandeja=operaciones,
+                determinista = Configuracion(usar_mock=True) if es_asistente else config
+                orq = Orquestador(guiones={}, configuracion=determinista, catalogo=catalogo,
+                                  registro=operaciones,
+                                  bandeja=None if es_asistente else operaciones,
                                   almacen=plataforma.almacen)
             if acceso is None:
                 with bloqueo_legado:
                     return ejecutar_consulta(peticion, orq)
-            respuesta = ejecutar_consulta(peticion, orq, empresa)
+            respuesta = (ejecutar_asistente(peticion, orq, empresa, acceso.tenant)
+                         if es_asistente else ejecutar_consulta(peticion, orq, empresa))
             if acceso is not None and respuesta.status not in ("error", "bloqueado"):
                 plataforma.guardar_consulta(acceso, respuesta)
             return respuesta
@@ -177,6 +190,56 @@ def crear_app(
                     motivos=["fallo_interno"],
                 ).model_dump(mode="json"),
             )
+
+    def ejecutar_asistente(peticion, orq, empresa, tenant):
+        consulta = peticion.a_solicitud_flujo().consulta
+        try:
+            validar_entrada_modelo(consulta.mensaje)
+        except EntradaBloqueada:
+            return ejecutar_consulta(peticion, orq, empresa)
+        _, inferidos = inferir_parametros_consulta(consulta.mensaje, orq._servicios.catalogo)
+        parametros = peticion.parametros or inferidos
+        interpretacion = None
+        proveedor = "local"
+        if not config.usar_mock and config.proveedor == "groq" and peticion.parametros is None:
+            texto = consulta.mensaje[:2000]
+            citas = plataforma.almacen.buscar(tenant, texto, limite=4) if tokens(texto) else []
+            interpretacion = interpretar(config, consulta.mensaje, sorted(
+                {cita["fuente"] for cita in citas}
+            ))
+            proveedor = "groq" if interpretacion else "contingencia"
+        if interpretacion and parametros is None and interpretacion.accion == "armar":
+            _, parametros = inferir_parametros_consulta(
+                f"armar PC {consulta.mensaje}", orq._servicios.catalogo,
+            )
+        if interpretacion and parametros is None and interpretacion.accion in (
+            "stock", "compatibilidad",
+        ):
+            mencionados = tokens(consulta.mensaje)
+            seleccion = {
+                producto["sku"]: 1 for producto in orq._servicios.catalogo.listar()
+                if producto["sku"].lower() in mencionados
+            }
+            if seleccion:
+                parametros = ParametrosSeleccion(tipo=interpretacion.accion, seleccion=seleccion)
+        if parametros is not None:
+            peticion = peticion.model_copy(update={"parametros": parametros})
+        elif interpretacion and interpretacion.accion == "catalogo" and interpretacion.familia:
+            peticion = peticion.model_copy(update={"contexto": interpretacion.familia})
+        respuesta = ejecutar_consulta(peticion, orq, empresa)
+        if respuesta.status in ("error", "bloqueado"):
+            return respuesta
+        cambios = {"asistente_proveedor": proveedor}
+        if respuesta.cotizacion is not None:
+            if isinstance(parametros, ParametrosArmado):
+                cambios["rango_propuesto"] = parametros.solicitud
+            elif isinstance(parametros, ParametrosCotizacion):
+                cambios["rango_propuesto"] = ArmadoRequest(
+                    maximo_centimos=parametros.solicitud.maximo_centimos,
+                )
+        if interpretacion:
+            cambios["mensaje"] = f"{interpretacion.frase} {respuesta.mensaje}"[:4000]
+        return ConsultaResponse.model_validate({**respuesta.model_dump(), **cambios})
 
     def ejecutar_consulta(peticion, orq, empresa=None):
         mensaje = peticion.consulta.mensaje if peticion.consulta else peticion.mensaje

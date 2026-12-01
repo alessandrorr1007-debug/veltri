@@ -5,6 +5,7 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, model_validator
 
 from src.schemas.base import SKU, Contrato, Falso, Fuente, Motivo, Texto
+from src.schemas.entradas import ArmadoRequest
 from src.schemas.proceso import ProcesoComercial
 from src.schemas.resultados import (
     ResultadoCotizacion,
@@ -38,6 +39,8 @@ class ConsultaResponse(Contrato):
     alternativas: dict[SKU, list[SKU]] = Field(default_factory=dict)
     minimo_catalogo_centimos: int | None = Field(default=None, strict=True, gt=0)
     proceso: ProcesoComercial | None = None
+    rango_propuesto: ArmadoRequest | None = None
+    asistente_proveedor: Literal["groq", "local", "contingencia"] | None = None
 
     @model_validator(mode="after")
     def estados_coherentes(self) -> Self:

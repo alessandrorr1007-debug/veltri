@@ -8,6 +8,19 @@ document.addEventListener('DOMContentLoaded', () => {
   const esCliente = Api.portal === 'cliente';
   const esPersonal = Api.portal === 'personal';
   document.body.dataset.portal = Api.portal;
+  const portal = Boolean(Api.portal);
+  const estadosPedido = ['pago_pendiente', 'revision_pago', 'confirmado', 'rechazado'];
+  const modulos = esCliente ? [
+    ['console', 'Asistente inteligente', 'terminal'], ['catalogo', 'Catálogo de hardware', 'cpu'],
+    ['cotizaciones', 'Mis cotizaciones', 'code'], ['pedidos', 'Mis pedidos', 'shieldCheck'],
+    ['avisos', 'Notificaciones', 'activity'],
+  ] : [
+    ['dashboard', 'Dashboard', 'activity'], ['solicitudes', 'Solicitudes', 'terminal'],
+    ['cotizaciones', 'Cotizaciones', 'code'], ['inventario', 'Inventario', 'cpu'],
+    ['abastecimiento', 'Abastecimiento', 'alertTriangle'],
+    ['pedidos', 'Pagos y pedidos', 'shieldCheck'],
+    ['revision', 'Revisión humana', 'checkCircle'], ['configuracion', 'Configuración', 'users'],
+  ];
   const etiquetasProceso = {
     alternativas: 'Revisar componentes alternativos',
     abastecimiento: 'Pendiente de abastecimiento',
@@ -22,7 +35,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Estado local de la interfaz cliente
   const state = {
     theme: localStorage.getItem('veltri_theme') || 'light',
-    activeTab: 'console',
+    activeTab: esPersonal ? 'dashboard' : 'console',
     tenant: null,
     peticiones: new AbortController(),
     lastResponse: null,
@@ -92,6 +105,60 @@ document.addEventListener('DOMContentLoaded', () => {
   // Navegación por pestañas
   // =========================================================================
   function setupNavigation() {
+    if (portal) {
+      const menu = document.querySelector('#portal-menu');
+      const toggle = document.querySelector('#portal-toggle');
+      menu.hidden = false;
+      toggle.hidden = false;
+      toggle.addEventListener('click', () => {
+        const plegado = document.body.classList.toggle('menu-plegado');
+        toggle.setAttribute('aria-expanded', String(!plegado));
+        toggle.setAttribute('aria-label', plegado ? 'Expandir menú' : 'Plegar menú');
+      });
+      for (const [id, etiqueta, icono] of modulos) {
+        const boton = document.createElement('button');
+        boton.type = 'button';
+        boton.dataset.modulo = id;
+        boton.title = etiqueta;
+        boton.innerHTML = Icons[icono](19);
+        const nombre = document.createElement('span');
+        nombre.textContent = etiqueta;
+        boton.append(nombre);
+        boton.addEventListener('click', () => {
+          state.activeTab = id;
+          actualizarVistaPortal();
+          if (id === 'catalogo') cargarYRenderizarCatalogo();
+          if (id === 'avisos') {
+            document.querySelector('#notificaciones-cliente').dispatchEvent(new Event('veltri:avisos'));
+          }
+          if (!['console', 'catalogo', 'avisos'].includes(id) && state.tenant) {
+            document.querySelector('#panel-empresas').dispatchEvent(new Event('veltri:modulo'));
+          }
+        });
+        menu.append(boton);
+      }
+      actualizarVistaPortal();
+      if (esCliente) {
+        const rapidas = document.querySelector('#consultas-rapidas');
+        for (const [nombre, mensaje] of [
+          ['PC por S/ 3.500', 'Quiero armar una PC gamer por S/ 3500'],
+          ['Consultar stock', '¿Tiene stock el CPU-AMD-5500?'],
+          ['Consultar garantía', '¿Qué garantía ofrecen?'],
+        ]) {
+          const boton = document.createElement('button');
+          boton.type = 'button';
+          boton.className = 'btn-secondary';
+          boton.textContent = nombre;
+          boton.addEventListener('click', () => {
+            if (elements.btnSend.disabled) return;
+            elements.chatInput.value = mensaje;
+            elements.chatForm.requestSubmit();
+          });
+          rapidas.append(boton);
+        }
+      }
+      return;
+    }
     elements.tabBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         const tab = btn.dataset.tab;
@@ -116,14 +183,36 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
 
+  function actualizarVistaPortal() {
+    const tab = state.activeTab;
+    const etiqueta = modulos.find(([id]) => id === tab)[1];
+    document.querySelector('#portal-titulo').textContent = etiqueta;
+    document.querySelectorAll('#portal-menu button').forEach(boton => {
+      boton.setAttribute('aria-current', boton.dataset.modulo === tab ? 'page' : 'false');
+    });
+    elements.views.forEach(vista => {
+      vista.classList.toggle('active', Boolean(state.tenant && vista.id === `view-${tab}`));
+      vista.removeAttribute('role');
+      vista.removeAttribute('aria-labelledby');
+    });
+    const panel = document.querySelector('#panel-empresas');
+    panel.hidden = !state.tenant || ['console', 'catalogo', 'avisos'].includes(tab);
+    panel.open = !panel.hidden;
+    document.querySelector('#notificaciones-cliente').hidden = !state.tenant || tab !== 'avisos';
+    if (tab === 'avisos') document.querySelector('#notificaciones-cliente').open = true;
+  }
+
   // =========================================================================
   // Chat Interactivo
   // =========================================================================
   function setupChat() {
+    if (esCliente) {
+      elements.chatInput.setAttribute('aria-describedby', 'aviso-chat');
+    }
     elements.chatForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const texto = elements.chatInput.value.trim();
-      if (!texto || !state.tenant) return;
+      if (!texto || !state.tenant || elements.btnSend.disabled) return;
 
       elements.chatInput.value = '';
       agregarMensajeChat('user', texto);
@@ -139,8 +228,8 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function actualizarContextoComercial(mensajeUsuario, datos) {
-    const texto = `${mensajeUsuario || ''} ${datos.mensaje || ''}`.toLowerCase();
+  function actualizarContextoComercial(mensajeUsuario) {
+    const texto = (mensajeUsuario || '').toLowerCase();
     if (texto.includes('rtx')) {
       state.contextoComercial = 'rtx';
     } else if (texto.includes('radeon') || texto.includes('rx 6') || texto.includes('rx 7')) {
@@ -173,25 +262,65 @@ document.addEventListener('DOMContentLoaded', () => {
     state.lastResponse = respuesta.data;
     const datos = respuesta.data;
     if (respuesta.ok && datos.status !== 'bloqueado') {
-      actualizarContextoComercial(payload.mensaje, datos);
+      actualizarContextoComercial(payload.mensaje);
+    }
+    if (esCliente && datos.asistente_proveedor) {
+      const indicador = document.querySelector('#estado-asistente');
+      indicador.textContent = {
+        groq: 'Respuesta con Groq',
+        local: 'Catálogo local',
+        contingencia: 'Atención local · Groq no utilizado',
+      }[datos.asistente_proveedor];
     }
     agregarMensajeChat('bot', datos.mensaje, datos);
 
     // Actualizar proforma
     renderProforma(datos);
+    if (esCliente && datos.cotizacion && datos.rango_propuesto && !datos.cotizacion.sobre_presupuesto) {
+      const boton = document.createElement('button');
+      boton.type = 'button';
+      boton.className = 'btn-primary continuar-cotizacion';
+      boton.textContent = 'Continuar con esta propuesta';
+      const estado = document.createElement('p');
+      estado.setAttribute('role', 'status');
+      boton.addEventListener('click', async () => {
+        boton.disabled = true;
+        try {
+          const seleccion = Object.fromEntries(datos.cotizacion.lineas.map(
+            linea => [linea.sku, linea.cantidad]
+          ));
+          await guardarPropuesta(payload.tenant_id, seleccion, datos.rango_propuesto, signal);
+          if (!signal.aborted) document.querySelector('[data-modulo=cotizaciones]').click();
+        } catch (error) {
+          if (!signal.aborted) estado.textContent = error.message;
+        } finally {
+          boton.disabled = false;
+        }
+      });
+      elements.proformaView.append(boton, estado);
+    }
     return datos;
+  }
+
+  async function guardarPropuesta(tenant, seleccion, rango, signal) {
+    const respuesta = await fetch(Api.url('/plataforma/procesos'), {
+      method: 'POST', credentials: 'include', signal,
+      headers: {'Content-Type': 'application/json', 'X-Veltri-Tenant': tenant},
+      body: JSON.stringify({seleccion, ...(rango ? {rango} : {})}),
+    });
+    if (!respuesta.ok) throw new Error('No se pudo registrar la propuesta. Intenta nuevamente.');
   }
 
   function setLoading(cargando) {
     if (cargando) {
       elements.typingIndicator.classList.add('active');
       elements.btnSend.disabled = true;
-      elements.chatInput.disabled = true;
+      elements.chatInput.readOnly = true;
     } else {
       elements.typingIndicator.classList.remove('active');
       elements.btnSend.disabled = false;
-      elements.chatInput.disabled = false;
-      if (elements.chatInput && typeof elements.chatInput.focus === 'function') {
+      elements.chatInput.readOnly = false;
+      if (!portal || (esCliente && state.activeTab === 'console')) {
         elements.chatInput.focus();
       }
     }
@@ -205,7 +334,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let statusHtml = '';
     if (metadata && metadata.status) {
-      const statusNombre = metadata.status.replace('_', ' ');
+      const statusNombre = esCliente && metadata.cotizacion ? 'Estimación sintética'
+        : metadata.status.replace('_', ' ');
       statusHtml = `<span class="status-badge ${metadata.status}">${statusNombre}</span>`;
     }
 
@@ -250,12 +380,20 @@ document.addEventListener('DOMContentLoaded', () => {
     // Caso cotización válida o con pendientes (CP-1, CP-7)
     if (data.cotizacion) {
       const c = data.cotizacion;
+      const resumen = c.tecnico.sin_conflictos_datos
+        ? 'Sin conflictos detectados en el catálogo sintético.'
+        : 'La selección requiere ajustes de compatibilidad.';
+      const maximo = data.rango_propuesto?.maximo_centimos;
+      const minimo = data.rango_propuesto?.minimo_centimos;
+      const presupuesto = maximo != null ? `Presupuesto máximo: ${Api.formatearSoles(maximo)}`
+        : minimo ? `Presupuesto desde ${Api.formatearSoles(minimo)}` : '';
       const bannerHtml = `
         <div class="proforma-banner warning">
           ${Icons.alertTriangle(20)}
           <div>
-            <strong>Propuesta pendiente de revisión técnica</strong>
-            <p>${escapeHtml(data.mensaje)}</p>
+            <strong>${esCliente ? 'Estimación del catálogo' : 'Propuesta pendiente de revisión técnica'}</strong>
+            <p>${esCliente ? resumen : escapeHtml(data.mensaje)}</p>
+            ${presupuesto ? `<p>${presupuesto}</p>` : ''}
           </div>
         </div>
       `;
@@ -663,6 +801,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const empresa = empresas.find((item) => item.id === id);
       state.tenant = empresa?.activa ? id : null;
       state.contextoComercial = null;
+      if (esCliente) document.querySelector('#estado-asistente').textContent = 'Canal web';
       state.lastResponse = null;
       state.catalogo = null;
       state.catalogoQuery = '';
@@ -680,7 +819,7 @@ document.addEventListener('DOMContentLoaded', () => {
       elements.jsonContent.textContent = '';
       elements.jsonModal.classList.remove('active');
       setLoading(false);
-      document.querySelector('.nav-tabs').hidden = !state.tenant || esPersonal;
+      document.querySelector('.nav-tabs').hidden = portal || !state.tenant;
       const vista = state.tenant && !esPersonal ? state.activeTab : null;
       elements.views.forEach((seccion) => {
         seccion.classList.toggle('active', seccion.id === `view-${vista}`);
@@ -704,9 +843,10 @@ document.addEventListener('DOMContentLoaded', () => {
         agregarMensajeChat('bot', `Bienvenido a ${empresa.nombre}. Consulta precios, stock o políticas.`);
         if (state.activeTab === 'catalogo') cargarYRenderizarCatalogo();
       }
-      if (panel.open) cargarGestion();
+      if (portal) actualizarVistaPortal();
+      if (panel.open && !panel.hidden) cargarGestion();
       ultimaNotificacion = '';
-      notificaciones.hidden = !esCliente || !state.tenant;
+      if (!portal) notificaciones.hidden = true;
       if (esCliente && state.tenant) cargarNotificaciones();
     }
 
@@ -728,12 +868,13 @@ document.addEventListener('DOMContentLoaded', () => {
       salir.hidden = Boolean(Api.portal);
       panel.hidden = false;
       espacio.hidden = false;
-      if (esPersonal) panel.open = true;
+      if (esPersonal && !portal) panel.open = true;
       cambiarEmpresa(selector.value);
     }
 
     selector.addEventListener('change', () => cambiarEmpresa(selector.value));
-    panel.addEventListener('toggle', () => { if (panel.open) cargarGestion(); });
+    panel.addEventListener('toggle', () => { if (!portal && panel.open) cargarGestion(); });
+    panel.addEventListener('veltri:modulo', cargarGestion);
     formulario.addEventListener('submit', async (e) => {
       e.preventDefault();
       const credenciales = Object.fromEntries(new FormData(formulario));
@@ -773,7 +914,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     async function cargarNotificaciones() {
-      if (!state.tenant || document.hidden) return;
+      if (!state.tenant) return;
       const { signal } = state.peticiones;
       try {
         const datos = await api('/notificaciones', 'GET', undefined, state.tenant, signal);
@@ -796,10 +937,10 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
     if (esCliente) {
-      setInterval(cargarNotificaciones, 10000);
-      notificaciones.addEventListener('toggle', () => {
-        if (notificaciones.open) cargarNotificaciones();
-      });
+      setInterval(() => {
+        if (!document.hidden && state.activeTab === 'avisos') cargarNotificaciones();
+      }, 10000);
+      notificaciones.addEventListener('veltri:avisos', cargarNotificaciones);
     }
 
     async function cargarGestion() {
@@ -810,7 +951,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const puedeGestionar = general || empresa?.rol === 'administrador';
       gestion.replaceChildren();
       if (general) editorEmpresa(null, 'Registrar empresa');
-      if (puedeGestionar && empresa) editorEmpresa(empresa, 'Configurar empresa');
+      if (puedeGestionar && empresa && (!portal || state.activeTab === 'configuracion')) {
+        editorEmpresa(empresa, 'Configurar empresa');
+      }
       if (!tenant || modoDemo) return;
       if (!Api.portal) editor('Registrar borrador de prueba', [
         ['sku', 'SKU del catálogo', 'text'], ['cantidad', 'Cantidad', 'number', 1],
@@ -830,21 +973,34 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!signal.aborted && !datos?.pedido) throw new Error(datos?.mensaje || 'Borrador no disponible.');
         if (!signal.aborted) cargarGestion();
       });
+      const modulo = state.activeTab;
+      if (portal && modulo === 'configuracion') return;
+      const progreso = document.createElement('p');
+      progreso.setAttribute('role', 'status');
+      progreso.textContent = 'Cargando información de la empresa…';
+      if (portal) gestion.append(progreso);
       try {
         const [historial, catalogo, miembros, procesos] = await Promise.all([
-          api('/historial', 'GET', undefined, tenant, signal),
-          puedeGestionar ? Api.obtenerCatalogo(tenant, signal) : null,
-          puedeGestionar ? api('/miembros', 'GET', undefined, tenant, signal) : null,
-          api('/procesos', 'GET', undefined, tenant, signal),
+          !portal || ['dashboard', 'revision'].includes(modulo)
+            ? api('/historial', 'GET', undefined, tenant, signal) : null,
+          puedeGestionar && (!portal || modulo === 'inventario') ? Api.obtenerCatalogo(tenant, signal) : null,
+          puedeGestionar && !portal ? api('/miembros', 'GET', undefined, tenant, signal) : null,
+          !portal || modulo !== 'inventario' ? api('/procesos', 'GET', undefined, tenant, signal) : null,
         ]);
         if (signal.aborted || carga !== cargaGestion) return;
-        mostrarProcesos(procesos.procesos, tenant, signal, puedeGestionar);
-        if (catalogo) editorProductos(Object.values(catalogo.categorias).flat());
+        progreso.remove();
+        if (procesos) mostrarProcesos(procesos.procesos, tenant, signal, puedeGestionar);
+        if (catalogo) {
+          const productos = Object.values(catalogo.categorias).flat();
+          if (portal) mostrarInventario(productos);
+          editorProductos(productos);
+        }
         if (miembros) editorMiembros(miembros);
-        mostrarHistorial(historial, empresa.rol);
+        if (historial) mostrarHistorial(historial, empresa.rol);
         if (esCliente) cargarNotificaciones();
       } catch (error) {
-        if (!signal.aborted) gestion.append(error.message);
+        progreso.remove();
+        if (!signal.aborted && carga === cargaGestion) gestion.append(error.message);
       }
     }
 
@@ -897,7 +1053,18 @@ document.addEventListener('DOMContentLoaded', () => {
       const panel = document.createElement('section');
       panel.className = 'procesos-comerciales';
       const titulo = document.createElement('h3');
-      titulo.textContent = esPersonal ? 'Expedientes comerciales' : 'Solicitudes, cotizaciones y pedidos';
+      titulo.textContent = portal ? (state.activeTab === 'dashboard' ? 'Resumen de expedientes' : 'Expedientes')
+        : 'Solicitudes, cotizaciones y pedidos';
+      const estadosPorModulo = {
+        solicitudes: ['alternativas', 'abastecimiento', 'sin_cotizacion', 'cotizacion_enviada'],
+        cotizaciones: esCliente ? Object.keys(etiquetasProceso).filter(e => !estadosPedido.includes(e))
+          : ['cotizacion_enviada', 'declinada'],
+        abastecimiento: ['abastecimiento'],
+        pedidos: estadosPedido,
+        revision: ['alternativas', 'sin_cotizacion', 'revision_pago'],
+      };
+      const estados = portal && estadosPorModulo[state.activeTab];
+      const visibles = estados ? procesos.filter(({proceso}) => estados.includes(proceso.estado)) : procesos;
       const actualizar = document.createElement('button');
       actualizar.type = 'button';
       actualizar.className = 'btn-secondary';
@@ -907,18 +1074,18 @@ document.addEventListener('DOMContentLoaded', () => {
       if (esPersonal) gestion.prepend(panel);
       else gestion.append(panel);
 
-      const presupuesto = (nombre, registrar, destino) => {
+      const presupuesto = (nombre, registrar, destino, rangoActual = {}) => {
         const controles = editor(nombre, [
-          ['minimo', 'Mínimo en soles', 'number', 0],
-          ['maximo', 'Máximo en soles (opcional)', 'number', ''],
-          ['seleccion', 'Selección por SKU y cantidad (JSON opcional)', 'textarea', ''],
-          ['solo_rtx', 'Solo RTX', 'checkbox', false],
+          ['minimo', 'Mínimo en soles', 'number', (rangoActual.minimo_centimos || 0) / 100],
+          ['maximo', 'Máximo en soles (opcional)', 'number', rangoActual.maximo_centimos == null ? '' : rangoActual.maximo_centimos / 100],
+          ...(!portal ? [['seleccion', 'Selección por SKU y cantidad (JSON opcional)', 'textarea', '']] : []),
+          ['solo_rtx', 'Solo RTX', 'checkbox', rangoActual.solo_rtx || false],
         ], async ({ minimo, maximo, seleccion, solo_rtx }) => {
           const convertir = soles => Math.round(Number(soles) * 100);
           const rango = {minimo_centimos: convertir(minimo), solo_rtx: Boolean(solo_rtx)};
           if (maximo) rango.maximo_centimos = convertir(maximo);
           let productos = null;
-          if (seleccion.trim()) {
+          if (seleccion?.trim()) {
             try { productos = JSON.parse(seleccion); }
             catch { throw new Error('Escribe la selección como un objeto JSON de SKU y cantidad.'); }
           }
@@ -926,15 +1093,15 @@ document.addEventListener('DOMContentLoaded', () => {
           if (!signal.aborted) cargarGestion();
         }, destino);
         controles.maximo.required = false;
-        controles.seleccion.required = false;
+        if (controles.seleccion) controles.seleccion.required = false;
         for (const input of [controles.minimo, controles.maximo]) {
           input.min = '0';
           input.step = '0.01';
         }
       };
-      if (!esPersonal) presupuesto('Solicitar cotización', datos =>
+      if (!esPersonal && (!portal || state.activeTab === 'cotizaciones')) presupuesto('Solicitar cotización', datos =>
         api('/procesos', 'POST', datos, tenant, signal), panel);
-      if (!procesos.length) {
+      if (!visibles.length) {
         const vacio = document.createElement('p');
         vacio.textContent = 'Aún no hay solicitudes para mostrar.';
         panel.append(vacio);
@@ -957,7 +1124,7 @@ document.addEventListener('DOMContentLoaded', () => {
           grupo.append(indicador, cantidad);
           resumen.append(grupo);
         }
-        panel.insertBefore(resumen, actualizar);
+        if (!portal || state.activeTab === 'dashboard') panel.insertBefore(resumen, actualizar);
         const etiqueta = document.createElement('label');
         etiqueta.textContent = 'Filtrar por estado ';
         const filtro = document.createElement('select');
@@ -965,21 +1132,30 @@ document.addEventListener('DOMContentLoaded', () => {
         for (const [estado, nombre] of Object.entries(etiquetasProceso)) {
           filtro.add(new Option(nombre, estado));
         }
-        filtro.addEventListener('change', () => {
+        const buscar = document.createElement('input');
+        buscar.type = 'search';
+        buscar.placeholder = 'Buscar expediente o SKU';
+        buscar.setAttribute('aria-label', 'Buscar expediente o SKU');
+        const filtrar = () => {
+          const texto = buscar.value.trim().toLowerCase();
           panel.querySelectorAll('article[data-estado]').forEach(article => {
-            article.hidden = Boolean(filtro.value && article.dataset.estado !== filtro.value);
+            article.hidden = Boolean((filtro.value && article.dataset.estado !== filtro.value)
+              || (texto && !article.textContent.toLowerCase().includes(texto)));
           });
-        });
+        };
+        filtro.addEventListener('change', filtrar);
+        buscar.addEventListener('input', filtrar);
         etiqueta.append(filtro);
-        panel.append(etiqueta);
+        panel.append(etiqueta, buscar);
       }
-      for (const {proceso, propia} of procesos) {
+      for (const {proceso, propia, fecha} of visibles) {
         const item = document.createElement('article');
         item.dataset.estado = proceso.estado;
         const subtitulo = document.createElement('h4');
         subtitulo.textContent = etiquetasProceso[proceso.estado];
         const meta = document.createElement('p');
-        meta.textContent = `Solicitud ${proceso.id.slice(0, 8)} · Versión ${proceso.version}`;
+        meta.textContent = [esCliente ? 'Propuesta' : `Expediente ${proceso.id.slice(0, 8)}`,
+          fecha ? new Date(fecha * 1000).toLocaleString('es-PE') : ''].filter(Boolean).join(' · ');
         item.append(subtitulo, meta);
         if (proceso.cotizacion) {
           const total = document.createElement('p');
@@ -990,7 +1166,11 @@ document.addEventListener('DOMContentLoaded', () => {
             fila.textContent = `${linea.sku} × ${linea.cantidad} · ${Api.formatearSoles(linea.subtotal_centimos)}`;
             lineas.append(fila);
           }
-          item.append(total, lineas);
+          const detalle = document.createElement('details');
+          const resumen = document.createElement('summary');
+          resumen.textContent = 'Ver componentes';
+          detalle.append(resumen, lineas);
+          item.append(total, detalle);
         }
         if (proceso.minimo_catalogo_centimos !== null || Object.keys(proceso.alternativas).length) {
           const opciones = document.createElement('p');
@@ -1007,7 +1187,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (proceso.pago && proceso.pagado_centimos !== null) {
           const pago = document.createElement('p');
-          pago.textContent = `Pago declarado: ${Api.formatearSoles(proceso.pagado_centimos)} · Diferencia: ${Api.formatearSoles(proceso.pago.diferencia_centimos)}`;
+          pago.textContent = `Importe esperado: ${Api.formatearSoles(proceso.cotizacion.total_centimos)} · Reportado: ${Api.formatearSoles(proceso.pagado_centimos)} · Diferencia: ${Api.formatearSoles(proceso.pago.diferencia_centimos)}`;
           item.append(pago);
         }
         if (proceso.comprobante) {
@@ -1048,7 +1228,32 @@ document.addEventListener('DOMContentLoaded', () => {
           .includes(proceso.estado)) {
           if (proceso.estado === 'cotizacion_enviada') boton('Aceptar cotización', 'aceptar');
           boton('Declinar cotización', 'declinar');
-          presupuesto('Solicitar ajustes', requerimiento => enviar('ajustar', {requerimiento}), item);
+          presupuesto('Modificar presupuesto', requerimiento => enviar('ajustar', {requerimiento}),
+            item, proceso.requerimiento.rango);
+          if (portal && proceso.seleccion) {
+            for (const [sku, alternativas] of Object.entries(proceso.alternativas)) {
+              for (const alternativa of alternativas) {
+                const control = document.createElement('button');
+                control.type = 'button';
+                control.className = 'btn-secondary';
+                control.textContent = `Probar ${alternativa} en lugar de ${sku}`;
+                control.addEventListener('click', async () => {
+                  control.disabled = true;
+                  try {
+                    const seleccion = {...proceso.seleccion, [alternativa]: proceso.seleccion[sku]};
+                    delete seleccion[sku];
+                    await enviar('ajustar', {requerimiento: {seleccion, rango: proceso.requerimiento.rango}});
+                    if (!signal.aborted) cargarGestion();
+                  } catch (error) {
+                    if (!signal.aborted) estado.textContent = error.message;
+                  } finally {
+                    control.disabled = false;
+                  }
+                });
+                item.append(control);
+              }
+            }
+          }
         }
         if (ventas && proceso.estado === 'abastecimiento') {
           boton('Comprobar stock actualizado', 'abastecer');
@@ -1118,6 +1323,32 @@ document.addEventListener('DOMContentLoaded', () => {
         }, id, signal);
         if (!signal.aborted) await cargarEmpresas(id, signal);
       });
+    }
+
+    function mostrarInventario(productos) {
+      const filtro = document.createElement('input');
+      filtro.type = 'search';
+      filtro.className = 'chat-input';
+      filtro.placeholder = 'Buscar en inventario';
+      filtro.setAttribute('aria-label', 'Buscar en inventario');
+      const contenedor = document.createElement('div');
+      contenedor.className = 'proforma-table-wrap inventario-tabla';
+      const tabla = document.createElement('table');
+      tabla.className = 'proforma-table';
+      tabla.innerHTML = '<thead><tr><th>SKU</th><th>Componente</th><th>Precio sintético</th>'
+        + '<th>Existencias</th></tr></thead><tbody></tbody>';
+      const cuerpo = tabla.tBodies[0];
+      function mostrar() {
+        const busqueda = filtro.value.trim().toLowerCase();
+        const coincidencias = productos.filter(p => `${p.sku} ${p.nombre}`.toLowerCase().includes(busqueda));
+        cuerpo.innerHTML = coincidencias.map(p => `<tr><td>${escapeHtml(p.sku)}</td>
+          <td>${escapeHtml(p.nombre)}</td><td>${Api.formatearSoles(p.precio_centimos)}</td>
+          <td>${p.stock}</td></tr>`).join('') || '<tr><td colspan="4">No hay coincidencias.</td></tr>';
+      }
+      filtro.addEventListener('input', mostrar);
+      mostrar();
+      contenedor.append(tabla);
+      gestion.append(filtro, contenedor);
     }
 
     function editorProductos(productos) {
@@ -1208,7 +1439,7 @@ document.addEventListener('DOMContentLoaded', () => {
         fila.textContent = [
           tipo, datos.intencion, datos.estado ?? datos.status,
           datos.cotizacion ? Api.formatearSoles(datos.cotizacion.total_centimos) : '',
-          tipo === 'pedido' ? id : '',
+          tipo === 'pedido' && !portal ? id : '',
         ].filter(Boolean).join(' · ');
         if (tipo === 'revision' && rol !== 'cliente' && !datos.resolucion) {
           const acciones = {

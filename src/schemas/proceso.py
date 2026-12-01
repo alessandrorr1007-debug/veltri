@@ -66,6 +66,7 @@ class ProcesoComercial(Contrato):
 class VistaProceso(Contrato):
     proceso: ProcesoComercial
     propia: bool
+    fecha: Centimos | None = None
 
 
 class VistaProcesos(Contrato):
