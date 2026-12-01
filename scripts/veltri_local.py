@@ -291,7 +291,7 @@ def _servir(
         app = crear_app(
             plataforma=plataforma,
             configuracion=configuracion or Configuracion(usar_mock=True),
-            portales=portales,
+            portales=portales, demo_portales=portales,
         )
 
     class ServidorLocal(uvicorn.Server):

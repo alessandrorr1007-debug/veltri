@@ -9,7 +9,6 @@
   <link rel="stylesheet" href="./css/styles.css">
 </head>
 <body>
-  <script>window.VELTRI_DEMO = true;</script>
   <!-- Header y Navegación Principal -->
   <header class="app-header">
     <div class="header-container">
@@ -55,7 +54,11 @@
 
   <!-- Contenedor Principal de Vistas -->
   <main class="main-content">
-    <details id="acceso-administrativo" class="panel-card panel-empresas">
+    <div id="conexion-portales" class="panel-card" hidden>
+      <p id="estado-conexion" role="status">Conectando con Veltri…</p>
+      <button type="button" id="reintentar-conexion" class="btn-secondary" hidden>Reintentar conexión</button>
+    </div>
+    <details id="acceso-administrativo" class="panel-card panel-empresas" hidden>
       <summary>Administrar empresas</summary>
       <form id="sesion-local">
       <label>Usuario <input name="usuario" autocomplete="username" required></label>
@@ -68,7 +71,7 @@
     <div id="espacio-empresa" hidden>
       <div class="empresa-barra">
         <p id="descripcion-empresa"></p>
-        <button type="button" id="salir-local" class="btn-primary">Cerrar sesión</button>
+        <button type="button" id="salir-local" class="btn-primary" hidden>Cerrar sesión</button>
       </div>
       <details id="notificaciones-cliente" class="panel-card panel-empresas" hidden>
         <summary>Notificaciones</summary>

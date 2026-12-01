@@ -209,13 +209,14 @@ análisis posterior; no constituyen medición de costo de un proveedor.
 **Portales locales.** El portal cliente (`localhost:3000`) y el panel del personal
 (`localhost:3001`) consumen una única API (`localhost:8765`), con SQLite, LangGraph,
 RAG y agentes compartidos. Cada origen tiene su cookie de sesión y se autoriza por rol.
+En el perfil local `--portales`, `POST /plataforma/sesion-demo` crea identidades reservadas persistentes sin credenciales, con roles cliente y administrador de empresa, únicamente para las tres empresas sintéticas. La ruta exige modo explícito, origen permitido, autoridad localhost:8765 y conexión loopback; no concede privilegios generales. La consola integrada conserva autenticación. Ante un fallo se muestra un aviso de conexión con reintento, no un login.
 El registro público crea únicamente clientes del tenant sintético Veltri. El personal
 puede actuar sobre expedientes de sus empresas y el cliente solo sobre los propios.
 
 | ID | Criterio de aceptación de los portales |
 |---|---|
 | PORTAL-1 | El lanzador reserva los tres puertos antes de servir y los libera al detener. |
-| PORTAL-2 | El backend acepta los dos orígenes locales exactos y rechaza orígenes y cruces de rol ajenos. |
+| PORTAL-2 | El backend acepta los dos orígenes locales exactos y rechaza orígenes y cruces de rol ajenos; inicia sesiones sintéticas sin credenciales únicamente en modo local explícito. |
 | PORTAL-3 | Una cotización creada por el cliente aparece en el panel del personal. La verificación humana actualiza el seguimiento y las notificaciones del cliente. |
 
 La implementación se divide en arranque local, sesiones y registro, integración de vistas

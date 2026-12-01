@@ -222,3 +222,56 @@ def test_portales_sesiones_separadas_comprobante_y_notificacion(entorno):
     navegador.delete(sesion, headers=personal)
     assert navegador.get(RUTA, headers=personal).status_code == 401
     assert navegador.get(RUTA, headers=cliente).status_code == 200
+
+
+
+def test_portales_demo_sin_credenciales_y_roles_aislados(entorno):
+    plataforma, *_ = entorno
+    app = crear_app(plataforma=plataforma, portales=True, demo_portales=True)
+    navegador = TestClient(app, base_url="http://localhost:8765", client=("127.0.0.1", 12345))
+    cliente = {**TENANT, "Origin": "http://localhost:3000"}
+    personal = {**TENANT, "Origin": "http://localhost:3001"}
+    ruta = "/plataforma/sesion-demo"
+    assert navegador.post(ruta).status_code == 403
+    assert navegador.post(ruta, headers={"Origin": "https://example.com"}).status_code == 403
+    remoto = TestClient(app, base_url="http://localhost:8765", client=("192.0.2.1", 12345))
+    assert remoto.post(ruta, headers=cliente).status_code == 403
+    cerrado = TestClient(crear_app(plataforma=plataforma, portales=True),
+                         base_url="http://localhost:8765", client=("127.0.0.1", 12345))
+    assert cerrado.post(ruta, headers=cliente).status_code == 403
+    assert navegador.get(RUTA, headers=cliente).status_code == 401
+    assert navegador.post(ruta, headers=cliente).status_code == 200
+    assert navegador.post(ruta, headers=personal).status_code == 200
+    token_cliente = navegador.cookies["veltri_cliente"]
+    token_personal = navegador.cookies["veltri_personal"]
+    assert token_cliente != token_personal
+    assert navegador.post(ruta, headers=cliente).status_code == 200
+    assert navegador.cookies["veltri_cliente"] == token_cliente
+    for cabeceras, rol in ((cliente, "cliente"), (personal, "administrador")):
+        empresas = navegador.get("/plataforma/empresas", headers=cabeceras).json()
+        assert not empresas["general"]
+        assert {e["id"] for e in empresas["empresas"]} == {"veltri", "andina", "pacifico"}
+        assert {e["rol"] for e in empresas["empresas"]} == {rol}
+    assert navegador.get("/plataforma/miembros", headers=cliente).status_code == 403
+    creado = navegador.post(RUTA, headers=cliente, json={"seleccion": SELECCION})
+    assert creado.status_code == 201
+    propuesta = creado.json()["proceso"]
+    ruta_evento = f"{RUTA}/{propuesta['id']}/eventos"
+    visible = navegador.get(RUTA, headers=personal).json()["procesos"]
+    assert visible[0]["proceso"]["id"] == propuesta["id"]
+    pendiente = navegador.post(ruta_evento, headers=cliente, json={
+        "accion": "aceptar", "version": propuesta["version"],
+    }).json()["proceso"]
+    revision = navegador.post(ruta_evento, headers=cliente, json={
+        "accion": "reportar_pago", "version": pendiente["version"],
+        "pagado_centimos": propuesta["cotizacion"]["total_centimos"],
+        "comprobante": "DEMO-RECIBO",
+    }).json()["proceso"]
+    confirmado = navegador.post(ruta_evento, headers=personal, json={
+        "accion": "validar_pago_demo", "version": revision["version"],
+        "referencia_pago": "DEMO-RECIBO",
+    })
+    assert confirmado.status_code == 200
+    assert confirmado.json()["proceso"]["estado"] == "confirmado"
+    avisos = navegador.get("/plataforma/notificaciones", headers=cliente).json()
+    assert avisos["notificaciones"][0]["estado"] == "confirmado"

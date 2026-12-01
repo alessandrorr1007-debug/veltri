@@ -30,6 +30,7 @@ def crear_app(
     almacen: Almacen | None = None,
     plataforma: Plataforma | None = None,
     portales: bool = False,
+    demo_portales: bool = False,
 ) -> FastAPI:
     """Fábrica de la aplicación FastAPI sin dependencias externas de CDN ni texto libre."""
     config = configuracion or (
@@ -64,6 +65,7 @@ def crear_app(
         )
     else:
         aplicacion.state.plataforma = plataforma
+        aplicacion.state.demo_portales = portales and demo_portales
         aplicacion.include_router(rutas_empresas(plataforma))
         origenes_portales = set(PORTALES) if portales else set()
         if origenes_portales:

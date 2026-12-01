@@ -154,6 +154,19 @@ def rutas_empresas(plataforma):
         except ValueError:
             raise HTTPException(422) from None
 
+    @router.post("/sesion-demo")
+    def sesion_demo(request: Request, response: Response):
+        origen = request.headers.get("origin")
+        tipo, cookie = portal(request)
+        if (not getattr(request.app.state, "demo_portales", False)
+                or origen not in PORTALES or request.client is None
+                or request.client.host not in ("127.0.0.1", "::1")
+                or request.headers.get("host") != "localhost:8765"):
+            raise HTTPException(403)
+        token = plataforma.sesion_demo_portal(tipo, request.cookies.get(cookie))
+        response.set_cookie(cookie, token, httponly=True, samesite="strict", max_age=8 * 3600)
+        return {"autenticado": True}
+
     @router.post("/sesion")
     def sesion(credenciales: Credenciales, request: Request, response: Response):
         tipo, cookie = portal(request)

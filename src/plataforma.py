@@ -104,6 +104,8 @@ class Plataforma:
                 CREATE TABLE IF NOT EXISTS sesiones (
                     token TEXT PRIMARY KEY, usuario TEXT REFERENCES usuarios,
                     caduca INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS identidades_demo_portal (
+                    tipo TEXT PRIMARY KEY, usuario TEXT UNIQUE NOT NULL REFERENCES usuarios);
                 CREATE TABLE IF NOT EXISTS productos (
                     tenant TEXT REFERENCES empresas, sku TEXT, datos TEXT NOT NULL,
                     PRIMARY KEY (tenant, sku));
@@ -205,6 +207,42 @@ class Plataforma:
         ahora = int(time.time())
         with self.db(True) as db:
             db.execute("DELETE FROM sesiones WHERE caduca<=?", (ahora,))
+            db.execute("INSERT INTO sesiones VALUES (?, ?, ?)",
+                       (self._hash(token), usuario, ahora + 8 * 3600))
+        return token
+
+    def sesion_demo_portal(self, tipo, anterior=None):
+        """Identidades reservadas y persistentes para los dos portales sintéticos locales."""
+        if tipo not in ("cliente", "personal"):
+            raise ValueError("Portal no permitido")
+        rol = "cliente" if tipo == "cliente" else "administrador"
+        ahora = int(time.time())
+        with self.db(True) as db:
+            fila = db.execute(
+                "SELECT usuario FROM identidades_demo_portal WHERE tipo=?", (tipo,),
+            ).fetchone()
+            if fila is None:
+                usuario = "demo_portal_" + secrets.token_hex(16)
+                datos = self._datos_usuario(usuario, secrets.token_urlsafe(32), False)
+                db.execute("INSERT INTO usuarios VALUES (?, ?, ?, ?)", datos)
+                db.execute("INSERT INTO identidades_demo_portal VALUES (?, ?)", (tipo, usuario))
+            else:
+                usuario = fila["usuario"]
+            # Solo las tres empresas sintéticas sembradas, sin privilegios generales.
+            db.execute(
+                "INSERT INTO miembros (tenant, usuario, rol) "
+                "SELECT id, ?, ? FROM empresas WHERE activa=1 "
+                "AND id IN ('veltri', 'andina', 'pacifico') "
+                "ON CONFLICT (tenant, usuario) DO UPDATE SET rol=excluded.rol",
+                (usuario, rol),
+            )
+            db.execute("DELETE FROM sesiones WHERE caduca<=?", (ahora,))
+            if anterior and len(anterior) == 43 and db.execute(
+                "SELECT 1 FROM sesiones WHERE token=? AND usuario=? AND caduca>?",
+                (self._hash(anterior), usuario, ahora),
+            ).fetchone():
+                return anterior
+            token = secrets.token_urlsafe(32)
             db.execute("INSERT INTO sesiones VALUES (?, ?, ?)",
                        (self._hash(token), usuario, ahora + 8 * 3600))
         return token

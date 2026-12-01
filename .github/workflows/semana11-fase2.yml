@@ -65,5 +65,10 @@ jobs:
         run: python -m pytest -q tests/test_economia.py
       - name: Demo de cuatro pilares
         run: python -m src.academic.deep_agents_semana11
+      - name: Sintaxis JavaScript
+        run: |
+          node --check frontend/js/app.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --check frontend/js/api.js
       - name: Verificacion integral
         run: python scripts/verificar.py

@@ -68,9 +68,11 @@ empresas pueden producir resultados distintos.
 
 | Servicio | Dirección | Acceso |
 |---|---|---|
-| Portal del cliente | [localhost:3000](http://localhost:3000/) | Registro de alias sintético y sesión propia |
-| Panel del personal | [localhost:3001](http://localhost:3001/) | Cuenta de operador, administrador de empresa o administrador general |
+| Portal del cliente | [localhost:3000](http://localhost:3000/) | Acceso directo con identidad sintética y sesión propia |
+| Panel del personal | [localhost:3001](http://localhost:3001/) | Acceso directo con identidad sintética de administrador de empresa |
 | API FastAPI | [localhost:8765](http://localhost:8765/) | Contratos existentes y consola de demostración integrada |
+
+El lanzador `--portales` habilita acceso directo sin formularios ni credenciales en ambos portales. El backend crea sesiones con cookies independientes, solo desde orígenes locales permitidos y conexiones loopback. Las identidades reservadas acceden a las tres empresas sintéticas sembradas, sin privilegios generales. La consola integrada conserva su autenticación habitual. Si falla la conexión, los portales muestran un aviso y permiten reintentar.
 
 Los portales sirven archivos locales y llaman a una única API. Comparten SQLite, Chroma,
 el catálogo por empresa, LangGraph y A1–A8. Las cookies de cliente y personal son distintas.

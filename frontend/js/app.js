@@ -5,12 +5,9 @@
  */
 
 document.addEventListener('DOMContentLoaded', () => {
-  const esCliente = Api.portal === 'cliente' || !Api.portal;
-  const esPersonal = Api.portal === 'personal' || !Api.portal;
+  const esCliente = Api.portal === 'cliente';
+  const esPersonal = Api.portal === 'personal';
   document.body.dataset.portal = Api.portal;
-  const modoDemoLocal = typeof VELTRI_DEMO === 'boolean' && VELTRI_DEMO === true;
-  const esCliente = Api.portal === 'cliente' || modoDemoLocal;
-  const esPersonal = Api.portal === 'personal' || modoDemoLocal;
   const etiquetasProceso = {
     alternativas: 'Revisar componentes alternativos',
     abastecimiento: 'Pendiente de abastecimiento',
@@ -610,66 +607,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Utilidad de sanitización
   function setupEmpresas() {
-    // Detectar modo demostración local
-    const esModoDemo = typeof VELTRI_DEMO !== 'undefined' && VELTRI_DEMO === true;
-    if (esModoDemo) {
-      // En modo demo local, ocultar formularios de login/registro
-      const registro = document.getElementById('registro-cliente');
-      const formulario = document.getElementById('sesion-local');
-      const salir = document.getElementById('salir-local');
-      registro.hidden = true;
-      formulario.hidden = true;
-      salir.hidden = true;
-      // Auto-identidad sintética por portal
-      const tipo = esCliente ? 'cliente' : 'personal';
-      state.tenant = tipo === 'cliente' ? 'veltri' : 'veltri';
-      state.contextoComercial = null;
-      state.lastResponse = null;
-      state.catalogo = null;
-      state.catalogoQuery = '';
-      state.catFiltro = 'todas';
-      elements.catalogoSearch.value = '';
-      elements.catFilterBtns.forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.cat === 'todas');
-        btn.setAttribute('aria-pressed', String(btn.dataset.cat === 'todas'));
-      });
-      elements.catalogoGrid.replaceChildren();
-      elements.chatMessages.replaceChildren();
-      elements.chatInput.value = '';
-      elements.proformaView.innerHTML = proformaOriginal;
-      elements.btnViewJson.disabled = true;
-      elements.jsonContent.textContent = '';
-      elements.jsonModal.classList.remove('active');
-      setLoading(false);
-      document.querySelector('.nav-tabs').hidden = true;
-      const vista = state.tenant && !esPersonal ? state.activeTab : null;
-      elements.views.forEach((seccion) => {
-        seccion.classList.toggle('active', seccion.id === 'view-' + vista);
-      });
-      gestion.replaceChildren();
-      titulo.textContent = esCliente ? 'Veltri Tecnologic' : 'Panel de Supervisión';
-      document.getElementById('descripcion-empresa').textContent =
-        esCliente
-          ? 'Portal de cotizaciones y catálogo de hardware'
-          : 'Panel de supervisión comercial y gestión de expedientes';
-      if (esCliente) {
-        agregarMensajeChat(
-          'bot',
-          'Bienvenido al portal cliente. Puedes cotizar configuraciones de PC gamer, consultar stock de piezas o validar compatibilidad técnica de hardware en Soles (S/).'
-        );
-        if (state.activeTab === 'catalogo') cargarYRenderizarCatalogo();
-      } else {
-        agregarMensajeChat(
-          'bot',
-          'Bienvenido al panel del personal. Puedes supervisar expedientes comerciales, cotizaciones y pedidos de la demostración.'
-        );
-        if (panel.open) cargarGestion();
-      }
-      ultimaNotificacion = '';
-      notificaciones.hidden = !esCliente || !state.tenant;
-      if (esCliente && state.tenant) cargarNotificaciones();
-      return; // Modo demo: salir temprano, no cargar empresas/gestión
-    }
     const formulario = document.getElementById('sesion-local');
     const accesoAdministrativo = document.getElementById('acceso-administrativo');
     const selector = document.getElementById('empresa-activa');
@@ -689,13 +626,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const notificaciones = document.getElementById('notificaciones-cliente');
     let ultimaNotificacion = '';
     let cargaGestion = 0;
+    const conexion = document.getElementById('conexion-portales');
+    const estadoConexion = document.getElementById('estado-conexion');
+    const reintentar = document.getElementById('reintentar-conexion');
+    accesoAdministrativo.hidden = Boolean(Api.portal);
     if (Api.portal) {
       const nombre = esCliente ? 'Portal del cliente' : 'Panel del personal';
       document.title = `${nombre} · Veltri Tecnologic`;
       document.querySelector('.brand-subtitle').textContent = nombre;
-      accesoAdministrativo.querySelector('summary').textContent = `Ingresar · ${nombre}`;
-      accesoAdministrativo.open = true;
-      registro.hidden = !esCliente;
+      accesoAdministrativo.open = false;
+      registro.hidden = true;
+      salir.hidden = true;
+      conexion.hidden = false;
       panel.querySelector('summary').textContent = esCliente ? 'Mis solicitudes y pedidos' : 'Dashboard comercial';
       document.querySelector('.nav-tabs').hidden = true;
     }
@@ -783,7 +725,7 @@ document.addEventListener('DOMContentLoaded', () => {
       selector.disabled = !empresas.length;
       selector.value = id ?? empresas.find((empresa) => empresa.activa)?.id ?? '';
       accesoAdministrativo.hidden = true;
-      salir.hidden = false;
+      salir.hidden = Boolean(Api.portal);
       panel.hidden = false;
       espacio.hidden = false;
       if (esPersonal) panel.open = true;
@@ -1302,8 +1244,27 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
+    async function conectarPortal() {
+      conexion.hidden = false;
+      reintentar.hidden = true;
+      estadoConexion.textContent = 'Conectando con Veltri…';
+      try {
+        await api('/sesion-demo', 'POST', undefined, null);
+        await cargarEmpresas();
+        conexion.hidden = true;
+      } catch {
+        accesoAdministrativo.hidden = true;
+        salir.hidden = true;
+        estadoConexion.textContent = 'No se pudo conectar con la demostración local. Comprueba el backend en localhost:8765 y reinicia con --portales.';
+        reintentar.hidden = false;
+      }
+    }
+    if (Api.portal) {
+      reintentar.addEventListener('click', conectarPortal);
+      conectarPortal();
+      return;
+    }
     cargarEmpresas().catch((error) => {
-      if (Api.portal && error.status === 401) return;
       if (![401, 404, 405].includes(error.status)) {
         accesoAdministrativo.open = true;
         mensaje.textContent = error.message;
