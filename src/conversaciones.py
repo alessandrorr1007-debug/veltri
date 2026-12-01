@@ -116,7 +116,7 @@ class Conversaciones:
         cambio = any(
             getattr(preferencias, campo) != getattr(actual.preferencias, campo)
             for campo in type(preferencias).model_fields
-            if campo != "etapa"
+            if campo not in {"etapa", "equipo_actual", "asesorando_mejora", "objetivo_mejora"}
         )
         propuesta = respuesta if respuesta.cotizacion else None if cambio else actual.propuesta
         if propuesta is None and preferencias.etapa != "necesidades" and cambio:

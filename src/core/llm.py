@@ -1,6 +1,7 @@
 """Fábrica única de modelos, con mock programado y conector Gemini estructurado."""
 
 import json
+import logging
 from collections import deque
 from copy import deepcopy
 from threading import Lock
@@ -173,6 +174,15 @@ class GroqLLM:
         }
         if self._modelo.startswith("openai/gpt-oss-"):
             solicitud["reasoning_effort"] = "low"
+            if getattr(esquema, "salida_estricta_groq", False):
+                solicitud["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": esquema.__name__,
+                        "strict": True,
+                        "schema": esquema.model_json_schema(),
+                    },
+                }
         try:
             respuesta = self._cliente.post(
                 self.endpoint,
@@ -182,13 +192,26 @@ class GroqLLM:
                 allow_redirects=False,
             )
             if respuesta.status_code != 200:
+                categoria = "http"
+                try:
+                    error = respuesta.json().get("error", {})
+                    if isinstance(error, dict) and error.get("code") == "json_validate_failed":
+                        categoria = "json_invalido"
+                except (AttributeError, ValueError):
+                    pass
+                logging.getLogger(__name__).warning(
+                    "Groq rechazó la solicitud (HTTP %d, %s)", respuesta.status_code, categoria,
+                )
                 raise RuntimeError("respuesta_http_no_valida")
             cuerpo = respuesta.json()
             texto = cuerpo["choices"][0]["message"]["content"]
             uso = cuerpo.get("usage") or {}
             if not isinstance(uso, dict):
                 uso = {}
-        except Exception:
+        except Exception as error:
+            if isinstance(error, requests.RequestException):
+                categoria = "tiempo de espera" if isinstance(error, requests.Timeout) else "red"
+                logging.getLogger(__name__).warning("Error de transporte Groq (%s)", categoria)
             presupuesto.liquidar_modelo(entrada, reserva, entrada, reserva, "estimados")
             raise ErrorModelo("proveedor_no_disponible_o_respuesta_invalida") from None
 
@@ -210,6 +233,7 @@ class GroqLLM:
         try:
             return esquema.model_validate_json(texto)
         except (ValidationError, TypeError, ValueError):
+            logging.getLogger(__name__).warning("Groq devolvió una salida fuera del contrato")
             raise ErrorModelo("proveedor_no_disponible_o_respuesta_invalida") from None
 
 

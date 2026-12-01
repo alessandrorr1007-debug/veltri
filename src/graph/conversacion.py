@@ -6,7 +6,7 @@ from typing import Literal, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 
-from src.api.asistente import interpretar, senales_comerciales
+from src.api.asistente import interpretar, normalizar_consulta, senales_comerciales
 from src.core.seguridad import EntradaBloqueada, validar_entrada_modelo
 from src.schemas.consulta import ConsultaResponse
 from src.schemas.conversacion import EstadoConversacion, Preferencias
@@ -15,11 +15,14 @@ from src.schemas.resultados import ResultadoCotizacion
 from src.tools.asesoramiento import (
     comparar,
     limite_propuesta,
+    orientar_mejora,
     presupuesto_explicito,
     recomendar,
+    reconocer_equipo,
     restante,
 )
 from src.tools.consulta_comercial import (
+    detectar_categoria_o_serie,
     formatear_soles,
     inferir_parametros_consulta,
     normalizar_texto,
@@ -47,11 +50,12 @@ _CAPACIDADES = {
 
 class EstadoTurno(TypedDict, total=False):
     preferencias: Preferencias
-    ruta: Literal["informar", "aclarar", "recomendar", "confirmar"]
+    ruta: Literal["informar", "aclarar", "recomendar", "confirmar", "orientar"]
     economica: bool
     proveedor: Literal["groq", "local", "contingencia"]
     frase: str
     intento_modelo: bool
+    familia_mejora: str | None
     respuesta: ConsultaResponse
 
 
@@ -132,10 +136,30 @@ def _actualizar(previas, texto, catalogo):
 def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, config, consultar):
     """Invoca el grafo sin poner mensajes libres en checkpoints ni trazas."""
     validar_mensaje(mensaje)
-    texto = normalizar_texto(mensaje)
+    texto = normalizar_consulta(mensaje)
     previas = memoria.preferencias
     anterior = memoria.propuesta
-    accion_local, _ = inferir_parametros_consulta(mensaje, catalogo)
+    accion_local, _ = inferir_parametros_consulta(texto, catalogo)
+    familia = detectar_categoria_o_serie(texto)
+    if familia in {"rtx", "radeon"}:
+        familia = "gpu"
+    if familia is None:
+        if re.search(r"\b(?:enciende|encender|arranque|arrancar|arranca|inicia|iniciar)\b", texto):
+            familia = "ssd"
+        elif re.search(r"\b(?:multitarea|varios programas|muchas pestanas)\b", texto):
+            familia = "ram"
+        elif re.search(r"\b(?:fps|fluidez)\b", texto):
+            familia = "gpu"
+    pide_mejora = bool(re.search(
+        r"\b(?:mejorar|mejora|upgrade|actualizar|ampliar|lenta|lento|lentitud|trabada)\b"
+        r"|\b(?:cambiar|reemplazar)\b.*\b(?:mi|la|el)\b",
+        texto,
+    ))
+    equipo = reconocer_equipo(catalogo, texto)
+    aporta_equipo = bool(equipo and (
+        re.search(r"\b(?:tengo|mi equipo|mi pc|actual|instalad[oa])\b", texto)
+        or (previas.asesorando_mejora and not re.search(r"\b(?:quiero|cambia|compro)\b", texto))
+    ))
     citas = almacen.buscar(tenant, mensaje, limite=3) if senales_comerciales(mensaje) else []
     fuentes = sorted({cita["fuente"] for cita in citas})
 
@@ -148,6 +172,8 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
             "gpu": preferencias.gpu,
             "presupuesto_definido": preferencias.maximo_centimos is not None,
             "propuesta_previa": anterior is not None,
+            "asesorando_mejora": preferencias.asesorando_mejora,
+            "partes_actuales_conocidas": sorted(preferencias.equipo_actual),
             "ram_definida": preferencias.ram_gb is not None,
             "ssd_definido": preferencias.ssd_gb is not None,
             "ultimos_turnos": [
@@ -162,12 +188,17 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
 
     def interpretar_turno(_estado):
         preferencias = _actualizar(previas, texto, catalogo)
+        familia_mejora = familia
         economica = bool(
             re.search(r"\b(?:economica|economico|barata|barato|menos costosa)\b", texto)
         )
         inicial = bool(
             re.search(r"\b(?:recomiendame|recomienda|sugiere|opcion inicial|arma)\b", texto)
         )
+        armado_completo = bool(re.search(
+            r"\b(?:armar|cotizar|configurar|montar)\b.*\b(?:pc|computadora|equipo)\b", texto,
+        )) and not pide_mejora
+        inicial = inicial or armado_completo
         informativa = bool(
             re.search(r"\b(?:garantia|politicas?|envio|stock|precio|comparar|diferencia)\b", texto)
         )
@@ -184,6 +215,10 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
             ruta = "confirmar"
         elif recordar_presupuesto:
             preferencias = previas
+        elif not informativa and not armado_completo and (
+            pide_mejora or aporta_equipo or (previas.asesorando_mejora and familia)
+        ):
+            ruta = "orientar"
         elif economica or (not informativa and (cambiar or inicial)):
             ruta = "recomendar" if (
                 preferencias.usos or inicial or anterior or preferencias.maximo_centimos is not None
@@ -193,10 +228,30 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
             interpretacion = interpretar(
                 config, mensaje, fuentes, contexto=contexto_modelo(preferencias),
             )
-            if interpretacion and interpretacion.accion == "armar":
+            if interpretacion and interpretacion.accion == "mejorar":
+                ruta = "orientar"
+                familia_mejora = familia or interpretacion.familia
+            elif interpretacion and interpretacion.accion == "armar":
                 ruta = "recomendar" if (
                     preferencias.usos or anterior or preferencias.maximo_centimos is not None
                 ) else "aclarar"
+        if ruta == "orientar":
+            datos_equipo = dict(previas.equipo_actual)
+            if aporta_equipo:
+                datos_equipo.update(equipo)
+            objetivo = (
+                familia_mejora if familia_mejora in {"cpu", "gpu", "ram", "ssd"}
+                else previas.objetivo_mejora
+            )
+            familia_mejora = objetivo or familia_mejora
+            preferencias = previas.model_copy(update={
+                "asesorando_mejora": True,
+                "equipo_actual": datos_equipo,
+                "objetivo_mejora": objetivo,
+                **presupuesto_explicito(texto),
+            })
+        elif ruta == "recomendar" and inicial:
+            preferencias = preferencias.model_copy(update={"asesorando_mejora": False})
         proveedor = ("groq" if interpretacion else "contingencia") if usa_groq else "local"
         return {
             "preferencias": preferencias,
@@ -205,6 +260,7 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
             "proveedor": proveedor,
             "frase": interpretacion.frase if interpretacion else "",
             "intento_modelo": intento_modelo,
+            "familia_mejora": familia_mejora,
         }
 
     def aclarar(estado):
@@ -235,10 +291,27 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
         comparacion = comparar(catalogo, texto, anterior.cotizacion if anterior else None)
         if comparacion and accion_local != "stock":
             return {"respuesta": _informacion(comparacion, estado["proveedor"])}
-        respuesta = consultar(mensaje, catalogo)
+        respuesta = consultar(texto, catalogo)
         if respuesta.status in ("error", "bloqueado"):
             return {"respuesta": respuesta}
         texto_respuesta = respuesta.mensaje
+        if texto_respuesta.startswith("Bienvenido a "):
+            if anterior:
+                texto_respuesta = (
+                    "Puedo explicar qué incluye la última propuesta o ajustarla. "
+                    "¿Qué te gustaría revisar?"
+                )
+            elif estado["preferencias"].asesorando_mejora:
+                texto_respuesta = orientar_mejora(catalogo, estado["preferencias"], familia)
+            elif estado["preferencias"].usos:
+                texto_respuesta = (
+                    "¿Quieres comparar componentes o que prepare una opción para ese uso?"
+                )
+            else:
+                texto_respuesta = (
+                    "¿Quieres mejorar tu equipo actual o estás pensando en armar una PC?"
+                )
+
         if texto_respuesta.startswith("Resultado de demostración;"):
             texto_respuesta = {
                 "stock": "Consulté la disponibilidad en el catálogo de tu empresa.",
@@ -252,6 +325,15 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
                 }
             )
         }
+
+    def orientar(estado):
+        texto_mejora = orientar_mejora(catalogo, estado["preferencias"], estado["familia_mejora"])
+        return {"respuesta": ConsultaResponse(
+            status="revision_humana", intencion="informacion", hitl_requerido=True,
+            mensaje=texto_mejora, motivos=["compatibilidad_parcial"],
+            fuentes=["data/catalogo.json", "data/compatibilidad.json"],
+            asistente_proveedor=estado["proveedor"],
+        )}
 
     def confirmar(estado):
         return {
@@ -341,11 +423,13 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
         "aclarar": aclarar,
         "recomendar": proponer,
         "confirmar": confirmar,
+        "orientar": orientar,
     }.items():
         grafo.add_node(nombre, funcion)
         grafo.add_edge(nombre, END)
     grafo.add_conditional_edges(
-        "interpretar", lambda e: e["ruta"], ["informar", "aclarar", "recomendar", "confirmar"]
+        "interpretar", lambda e: e["ruta"],
+        ["informar", "aclarar", "recomendar", "confirmar", "orientar"],
     )
     with tracing_context(enabled=False):
         turno = grafo.compile().invoke({"preferencias": previas})

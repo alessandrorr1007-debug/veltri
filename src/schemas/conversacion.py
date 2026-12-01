@@ -22,6 +22,9 @@ class Preferencias(Contrato):
     ram_gb: Positivo | None = None
     ssd_gb: Positivo | None = None
     componentes: dict[str, SKU] = Field(default_factory=dict)
+    equipo_actual: dict[str, SKU] = Field(default_factory=dict)
+    asesorando_mejora: bool = False
+    objetivo_mejora: Literal["cpu", "gpu", "ram", "ssd"] | None = None
     etapa: Literal["necesidades", "propuesta", "cotizacion"] = "necesidades"
 
 

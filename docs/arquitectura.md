@@ -971,6 +971,12 @@ El alta o ajuste de una cotización y su vínculo con la conversación se guarda
 misma transacción. Con un presupuesto explícito, el grafo arma una propuesta inicial
 con el catálogo vigente y pregunta por el uso si todavía falta. Groq recibe señales
 filtradas, preferencias y el tipo de resultado para redactar una frase contextual.
+Las erratas se corrigen localmente contra el vocabulario comercial y Groq recibe
+señales filtradas en un contrato estructurado. En una consulta de mejora, LangGraph
+recuerda el componente objetivo y las fichas del equipo que el cliente ya identificó.
+La orientación comprueba únicamente lo que permiten esas fichas y señala la revisión
+pendiente. La contingencia usa esta misma ruta sin red.
+
 Las herramientas locales calculan importes y la revisión humana sigue regida por el
 proceso comercial.
 

@@ -435,3 +435,46 @@ def test_conversacion_recupera_contexto_sqlite_y_aisla_sesiones(entorno, monkeyp
     assert faltante.hitl_requerido
     assert faltante.stock.faltantes[0].sku == "CPU-AMD-5500"
     assert "CPU-AMD-5600" in faltante.alternativas["CPU-AMD-5500"]
+
+
+def test_orientacion_local_con_erratas_y_equipo_recordado(entorno, monkeypatch):
+    plataforma, *_ = entorno
+    config = Configuracion(proveedor="groq").model_copy(update={"usar_mock": False})
+
+    class GroqNoDisponible:
+        def generar(self, *args):
+            raise ErrorModelo("proveedor_no_disponible_o_respuesta_invalida")
+
+    monkeypatch.setattr(asistente, "get_llm", lambda **_: GroqNoDisponible())
+    app = crear_app(plataforma=plataforma, configuracion=config, portales=True, demo_portales=True)
+    cabeceras = {**TENANT, "Origin": "http://localhost:3000"}
+    cliente = TestClient(app, base_url="http://localhost:8765", headers=cabeceras,
+                         client=("127.0.0.1", 12345))
+    assert cliente.post("/plataforma/sesion-demo").status_code == 200
+    ruta = "/plataforma/conversaciones"
+    chat = cliente.post(f"{ruta}/activa").json()["id"]
+
+    def enviar(mensaje):
+        respuesta = cliente.post(f"{ruta}/{chat}/turnos", json={"mensaje": mensaje})
+        assert respuesta.status_code == 200
+        return ConsultaResponse.model_validate(respuesta.json())
+
+    pregunta = enviar("qiero mejoar mi compu, nose qe nesesito, demora en arrancar")
+    assert pregunta.asistente_proveedor == "contingencia"
+    assert pregunta.hitl_requerido and "modelo exacto de tu placa" in pregunta.mensaje
+
+    candidato = enviar("tengo la placa MB-A520-DDR4")
+    assert candidato.hitl_requerido and candidato.cotizacion is None
+    assert "SSD-" in candidato.mensaje
+    assert "modelo exacto" not in candidato.mensaje
+    assert "ranura libre" in candidato.mensaje
+
+    memoria = cliente.post(f"{ruta}/activa").json()["memoria"]["preferencias"]
+    assert memoria["objetivo_mejora"] == "ssd"
+    assert memoria["equipo_actual"] == {"placa": "MB-A520-DDR4"}
+    ajena = cliente.post(f"{ruta}/activa", headers={"X-Veltri-Tenant": "andina"})
+    assert ajena.json()["memoria"]["preferencias"]["equipo_actual"] == {}
+
+    nueva_pc = enviar("Quiero armar una PC gamer con gráfica y presupuesto de S/ 3500")
+    assert nueva_pc.cotizacion is not None
+    assert nueva_pc.rango_propuesto.maximo_centimos == 350000
