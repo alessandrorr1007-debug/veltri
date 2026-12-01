@@ -79,6 +79,9 @@ class Acceso:
         return self.rol in ("general", "administrador")
 
 
+INSERTAR_USUARIO = 'INSERT INTO usuarios (id, clave, sal, general) VALUES (?, ?, ?, ?)'
+
+
 class Plataforma:
     def __init__(self, ruta: Path, almacen):
         self.ruta = ruta
@@ -155,7 +158,7 @@ class Plataforma:
                 raise ValueError("Ya existe administrador general")
             if acceso is not None:
                 self.vigente(db, acceso)
-            db.execute("INSERT INTO usuarios VALUES (?, ?, ?, ?)", datos)
+            db.execute(INSERTAR_USUARIO, datos)
             if acceso is not None:
                 db.execute("INSERT INTO miembros VALUES (?, ?, ?)", (acceso.tenant, usuario, rol))
 
@@ -176,7 +179,7 @@ class Plataforma:
                 ).fetchone()
                 if not activa:
                     raise PermissionError("La empresa de demostración está inactiva")
-                db.execute("INSERT INTO usuarios VALUES (?, ?, ?, ?)", datos)
+                db.execute(INSERTAR_USUARIO, datos)
                 db.execute("INSERT INTO miembros VALUES ('veltri', ?, 'cliente')", (usuario,))
         finally:
             self._intentos_login.release()
@@ -224,7 +227,7 @@ class Plataforma:
             if fila is None:
                 usuario = "demo_portal_" + secrets.token_hex(16)
                 datos = self._datos_usuario(usuario, secrets.token_urlsafe(32), False)
-                db.execute("INSERT INTO usuarios VALUES (?, ?, ?, ?)", datos)
+                db.execute(INSERTAR_USUARIO, datos)
                 db.execute("INSERT INTO identidades_demo_portal VALUES (?, ?)", (tipo, usuario))
             else:
                 usuario = fila["usuario"]
