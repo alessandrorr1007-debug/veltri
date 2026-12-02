@@ -434,6 +434,14 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
                 explicacion += " Su total es menor al de la propuesta anterior."
             elif cotizacion.total_centimos == total_anterior:
                 explicacion += " La propuesta anterior ya era la opción de menor precio."
+        if (
+            modifica_propuesta and not estado["economica"] and anterior
+            and anterior.cotizacion and cotizacion == anterior.cotizacion
+        ):
+            explicacion += (
+                " Con los requisitos actuales se mantiene la misma selección."
+                " Podemos ajustar una pieza o el presupuesto para explorar alternativas."
+            )
         nuevos = requisitos.model_copy(update={"etapa": "propuesta"})
         return {
             "preferencias": nuevos,
