@@ -170,6 +170,11 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
             texto,
         )
     )
+    referencia_propuesta = bool(re.search(r"\b(?:cotizacion|propuesta|configuracion)\b", texto))
+    if referencia_propuesta and not aporta_equipo and not re.search(
+        r"\b(?:mi (?:pc|computadora|equipo)|pc actual|equipo actual|ya tengo)\b", texto,
+    ):
+        equipo_existente = False
     modifica_propuesta = bool(
         anterior and not equipo_existente and (
             pide_mejora
@@ -216,7 +221,10 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
             r"\b(?:armar|cotizar|configurar|montar)\b.*\b(?:pc|computadora|equipo)\b", texto,
         )) and not pide_mejora
         inicial = inicial or armado_completo
-        economica = economica and (inicial or anterior is not None or familia is None)
+        economica = economica and (
+            inicial or familia is None
+            or (referencia_propuesta and not equipo_existente)
+        )
         informativa = bool(
             re.search(r"\b(?:garantia|politicas?|envio|stock|precio|comparar|diferencia)\b", texto)
         )
