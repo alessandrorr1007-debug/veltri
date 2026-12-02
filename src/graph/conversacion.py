@@ -14,7 +14,6 @@ from src.schemas.entradas import ArmadoRequest
 from src.schemas.resultados import ResultadoCotizacion
 from src.tools.asesoramiento import (
     comparar,
-    limite_propuesta,
     orientar_mejora,
     presupuesto_explicito,
     recomendar,
@@ -90,6 +89,8 @@ def _actualizar(previas, texto, catalogo):
         )
     presupuesto = presupuesto_explicito(texto)
     if presupuesto:
+        if "maximo_centimos" in presupuesto and "minimo_centimos" not in presupuesto:
+            datos["minimo_centimos"] = 0
         datos.update(presupuesto)
     elif quitar and "presupuesto" in texto:
         datos.update(minimo_centimos=0, maximo_centimos=None)
@@ -160,6 +161,22 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
         re.search(r"\b(?:tengo|mi equipo|mi pc|actual|instalad[oa])\b", texto)
         or (previas.asesorando_mejora and not re.search(r"\b(?:quiero|cambia|compro)\b", texto))
     ))
+    equipo_existente = bool(
+        aporta_equipo
+        or previas.asesorando_mejora
+        or re.search(
+            r"\b(?:mi (?:pc|computadora|equipo)|pc actual|equipo actual|"
+            r"ya tengo|instalad[oa]s?|actualizar|upgrade|ampliar|lenta|lento|lentitud|trabada)\b",
+            texto,
+        )
+    )
+    modifica_propuesta = bool(
+        anterior and not equipo_existente and (
+            pide_mejora
+            or re.search(r"\b(?:mejor|cambia|cambiar|reemplaza|modifica|ajusta)\b", texto)
+            or presupuesto_explicito(texto)
+        )
+    )
     citas = almacen.buscar(tenant, mensaje, limite=3) if senales_comerciales(mensaje) else []
     fuentes = sorted({cita["fuente"] for cita in citas})
 
@@ -190,7 +207,7 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
         preferencias = _actualizar(previas, texto, catalogo)
         familia_mejora = familia
         economica = bool(
-            re.search(r"\b(?:economica|economico|barata|barato|menos costosa)\b", texto)
+            re.search(r"\b(?:economic[oa]|barat[oa]|menos costos[oa]|menor precio|abarata)\b", texto)
         )
         inicial = bool(
             re.search(r"\b(?:recomiendame|recomienda|sugiere|opcion inicial|arma)\b", texto)
@@ -199,6 +216,7 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
             r"\b(?:armar|cotizar|configurar|montar)\b.*\b(?:pc|computadora|equipo)\b", texto,
         )) and not pide_mejora
         inicial = inicial or armado_completo
+        economica = economica and (inicial or anterior is not None or familia is None)
         informativa = bool(
             re.search(r"\b(?:garantia|politicas?|envio|stock|precio|comparar|diferencia)\b", texto)
         )
@@ -215,13 +233,14 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
             ruta = "confirmar"
         elif recordar_presupuesto:
             preferencias = previas
-        elif not informativa and not armado_completo and (
+        elif not informativa and not armado_completo and not modifica_propuesta and (
             pide_mejora or aporta_equipo or (previas.asesorando_mejora and familia)
         ):
             ruta = "orientar"
-        elif economica or (not informativa and (cambiar or inicial)):
+        elif economica or (not informativa and (cambiar or inicial or modifica_propuesta)):
             ruta = "recomendar" if (
-                preferencias.usos or inicial or anterior or preferencias.maximo_centimos is not None
+                economica or preferencias.usos or inicial or anterior
+                or preferencias.maximo_centimos is not None
             ) else "aclarar"
         elif usa_groq and not informativa:
             intento_modelo = True
@@ -229,7 +248,7 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
                 config, mensaje, fuentes, contexto=contexto_modelo(preferencias),
             )
             if interpretacion and interpretacion.accion == "mejorar":
-                ruta = "orientar"
+                ruta = "recomendar" if anterior and not equipo_existente else "orientar"
                 familia_mejora = familia or interpretacion.familia
             elif interpretacion and interpretacion.accion == "armar":
                 ruta = "recomendar" if (
@@ -248,9 +267,10 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
                 "asesorando_mejora": True,
                 "equipo_actual": datos_equipo,
                 "objetivo_mejora": objetivo,
-                **presupuesto_explicito(texto),
+                "minimo_centimos": preferencias.minimo_centimos,
+                "maximo_centimos": preferencias.maximo_centimos,
             })
-        elif ruta == "recomendar" and inicial:
+        elif ruta == "recomendar" and (inicial or modifica_propuesta or economica):
             preferencias = preferencias.model_copy(update={"asesorando_mejora": False})
         proveedor = ("groq" if interpretacion else "contingencia") if usa_groq else "local"
         return {
@@ -339,7 +359,7 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
         return {
             "respuesta": _informacion(
                 "Puedes continuar con la propuesta. "
-                "Veltri volverá a validar stock y compatibilidad.",
+                "Volveremos a validar stock y compatibilidad.",
                 estado["proveedor"],
             )
         }
@@ -350,7 +370,8 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
         total_anterior = (
             anterior.cotizacion.total_centimos if anterior and anterior.cotizacion else None
         )
-        techo = limite_propuesta(maximo, total_anterior, estado["economica"])
+        # El precio anterior es una referencia, no un límite de presupuesto.
+        techo = maximo
         if techo is not None and techo < requisitos.minimo_centimos:
             return {
                 "respuesta": _informacion(
@@ -365,8 +386,13 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
                     status="revision_humana",
                     intencion="informacion",
                     hitl_requerido=True,
-                    mensaje="No encontré una configuración compatible dentro del rango. "
-                    "¿Quieres ajustar el presupuesto o flexibilizar un componente?",
+                    mensaje=(
+                        "No encontré una configuración compatible con tus requisitos y el rango. "
+                        "Podemos ajustar el presupuesto o flexibilizar un componente."
+                        if techo is not None or requisitos.minimo_centimos else
+                        "No encontré una configuración completa compatible con stock. "
+                        "Podemos revisar los componentes disponibles."
+                    ),
                     motivos=["sin_configuracion_en_rango"],
                     fuentes=["data/catalogo.json", "data/compatibilidad.json"],
                     minimo_catalogo_centimos=resultado["minimo_catalogo_centimos"],
@@ -384,16 +410,22 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
         )
         razon = f" para {uso}" if uso else " para empezar"
         total = formatear_soles(cotizacion.total_centimos)
-        explicacion = f"Encontré una configuración{razon} por {total}."
+        explicacion = (
+            f"La configuración compatible más económica{razon} cuesta {total}."
+            if estado["economica"] else f"Encontré una configuración{razon} por {total}."
+        )
         if maximo is not None:
             explicacion += f" Está dentro de tu presupuesto de {formatear_soles(maximo)}."
         explicacion += " Los componentes tienen stock y la propuesta queda sujeta a revisión."
-        if not requisitos.usos and anterior is None:
-            explicacion += " ¿Para qué usarás principalmente la PC? Así puedo ajustar la selección."
+        if not requisitos.usos and anterior is None and not estado["economica"]:
+            explicacion += " Si me cuentas el uso principal, puedo ajustar la selección."
         if requisitos.gpu:
             explicacion += f" Conserva tu preferencia de gráfica {requisitos.gpu.upper()}."
-        if estado["economica"] and total_anterior:
-            explicacion += " Su total es menor al de la propuesta anterior."
+        if estado["economica"] and total_anterior is not None:
+            if cotizacion.total_centimos < total_anterior:
+                explicacion += " Su total es menor al de la propuesta anterior."
+            elif cotizacion.total_centimos == total_anterior:
+                explicacion += " La propuesta anterior ya era la opción de menor precio."
         nuevos = requisitos.model_copy(update={"etapa": "propuesta"})
         return {
             "preferencias": nuevos,
@@ -451,6 +483,8 @@ def conversar(mensaje, memoria: EstadoConversacion, catalogo, almacen, tenant, c
         interpretacion = interpretar(config, mensaje, respuesta.fuentes, contexto=contexto)
         proveedor = "groq" if interpretacion else "contingencia"
         frase = interpretacion.frase if interpretacion else ""
+    if turno["ruta"] in {"recomendar", "orientar", "aclarar"}:
+        frase = ""
     if frase and any(
         normalizar_texto(t.asistente).startswith(normalizar_texto(frase))
         for t in memoria.historial[-4:]
