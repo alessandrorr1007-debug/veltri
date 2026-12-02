@@ -120,7 +120,7 @@ def inferir_parametros_consulta(
         r"(?:s\/?\.?\s*|soles\s*|presupuesto\s*(?:de\s*)?)(\d{3,6})", msg_norm
     )
     if not monto_match:
-        monto_match = re.search(r"(\d{3,6})\s*(?:soles|s\/?\.?)", msg_norm)
+        monto_match = re.search(r"\b(\d{3,6})\s*(?:soles\b|so\b|s\/?\.?(?!\w))", msg_norm)
 
     solo_rtx = "rtx" in msg_norm
 
@@ -139,9 +139,9 @@ def inferir_parametros_consulta(
         )
         return "armar", ParametrosArmado(tipo="armar", solicitud=solicitud_armado)
 
-    if re.search(r"\blo mas barat[oa]\b", msg_norm) and (
-        es_cotizacion or re.search(r"\b(?:pc|computadora)\b", msg_norm)
-        or re.fullmatch(r"lo mas barat[oa][.!?]?", msg_norm.strip())
+    if re.search(r"\b(?:mas barat[oa]|mas economic[oa]|menor precio)\b", msg_norm) and (
+        es_cotizacion or re.search(r"\b(?:pc|computadora|equipo)\b", msg_norm)
+        or re.fullmatch(r"(?:lo |la |el )?mas (?:barat[oa]|economic[oa])[.!?]?", msg_norm.strip())
     ):
         return "armar", ParametrosArmado(tipo="armar", solicitud=ArmadoRequest(solo_rtx=solo_rtx))
 
