@@ -36,7 +36,8 @@ def corregir_terminos(texto: str, vocabulario: frozenset[str]) -> str:
 _MONTO = r"(?:[0-9]{1,3}(?:[., ][0-9]{3})+|[0-9]{3,6})(?:[.,][0-9]{2})?"
 _PRESUPUESTO = re.compile(
     rf"(?:presupuesto(?:\s+(?:a|de|es|hasta))?\s*|(?:hasta|desde|aumenta a|baja a)\s+"
-    rf"|s/\s*)({_MONTO})(?![0-9]|[.,][0-9])|\b({_MONTO})\s+soles\b"
+    rf"|s/\s*|mejor\s+(?:de|a)\s+)({_MONTO})(?![0-9]|[.,][0-9])"
+    rf"|\b({_MONTO})\s*(?:soles\b|so\b|s/(?!\w))"
 )
 _RANGO = re.compile(
     rf"\b(?:entre|de)\s+(?:s/\s*)?({_MONTO})\s+(?:y|a)\s+(?:s/\s*)?({_MONTO})"
